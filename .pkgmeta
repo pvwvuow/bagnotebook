@@ -1,0 +1,8 @@
+package-as: BagNotebook
+
+ignore:
+  - tests
+  - docs
+  - .editorconfig
+  - .gitattributes
+  - .gitignore

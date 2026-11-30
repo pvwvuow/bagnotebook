@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1
+- Loads in every current game: Retail 12.1.5, Mists of Pandaria Classic 5.5.4,
+  Titan Reforged 3.80.2, Burning Crusade Anniversary 2.5.6, Forever 1.60.1 and
+  Classic Era 1.15.9 (one TOC with all interface numbers).
+- Fix: a red square showed behind the button while something was missing. Now only
+  the round ring turns red (and pulses). The badge is a round dot.
+- Sharing says so when the game blocks addon chat (boss fights, timed runs on Retail)
+  instead of failing silently.
+- Repo: README, CurseForge page text (docs/CURSEFORGE.md), .pkgmeta, MIT license.
+
 ## 1.3.0
 - Minimap button (as well as the floating one): same red ring, badge and hover panel; drag it
   around the minimap's edge (round or square minimap). Settings: Show the minimap button,
