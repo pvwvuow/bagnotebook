@@ -22,6 +22,7 @@ local C = {
     muted = { 0.58, 0.6, 0.65, 1 },
     red = { 1, 0.38, 0.38, 1 },
     green = { 0.36, 0.88, 0.47, 1 },
+    orange = { 1, 0.6, 0.12, 1 },
     track = { 1, 1, 1, 0.05 },
     thumb = { 1, 1, 1, 0.28 },
 }
@@ -983,6 +984,18 @@ local function build_bag(p)
         r.count = text(r, "GameFontHighlightSmall", C.text, "CENTER")
         r.count:SetWidth(58)
         r.count:SetPoint("RIGHT", r.plus, "LEFT", -2, 0)
+        -- the count is a button: click it to set the early (orange) warning
+        r.cbtn = CreateFrame("Button", nil, r)
+        r.cbtn:SetAllPoints(r.count)
+        local chl = tex(r.cbtn, "HIGHLIGHT", C.accent, 0.1)
+        chl:SetAllPoints()
+        r.cbtn:SetScript("OnClick", function(b)
+            local it = b:GetParent().item
+            if it then
+                UI.OpenLow(it)
+            end
+        end)
+        tip(r.cbtn, "Early warning", "Click to turn this item orange before it runs out.")
         r.minus = UI.Button(r, "-", 18, 18, function(b)
             local it = b:GetParent().item
             if it then
@@ -995,6 +1008,11 @@ local function build_bag(p)
         r.name:SetPoint("LEFT", r.icon, "RIGHT", 7, 0)
         r.name:SetPoint("RIGHT", r.minus, "LEFT", -6, 0)
         r:EnableMouse(true)
+        r:SetScript("OnMouseUp", function(self, button)
+            if button == "RightButton" and self.item then
+                UI.OpenLow(self.item)
+            end
+        end)
         r:SetScript("OnEnter", function(self)
             if not self.item or not GameTooltip then
                 return
@@ -1006,6 +1024,10 @@ local function build_bag(p)
             end
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("You have " .. ns.N(ns.counts[self.item.id] or 0) .. ", you need " .. ns.N(self.item.need) .. ".", 1, 0.82, 0)
+            if (self.item.low or 0) > 0 then
+                GameTooltip:AddLine("Orange at " .. ns.N(self.item.low) .. " or fewer.", C.orange[1], C.orange[2], C.orange[3])
+            end
+            GameTooltip:AddLine("Right-click: early (orange) warning", C.muted[1], C.muted[2], C.muted[3])
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function()
@@ -1026,10 +1048,12 @@ local function build_bag(p)
         end
         local have = ns.counts[it.id] or 0
         local short = have < it.need
-        local c = short and C.red or C.green
+        local low = not short and ns.IsLow(it, have)
+        local c = (short and C.red) or (low and C.orange) or C.green
         r.count:SetText(ns.N(have) .. " / " .. ns.N(it.need))
         r.count:SetTextColor(c[1], c[2], c[3])
-        r.bg:SetColorTexture(C.red[1], C.red[2], C.red[3], short and 0.08 or 0)
+        local bc = short and C.red or C.orange
+        r.bg:SetColorTexture(bc[1], bc[2], bc[3], (short or low) and 0.08 or 0)
         r.minus:SetEnabled(it.need > 1)
         r.plus:SetEnabled(it.need < ns.MAX_NEED)
     end)
@@ -1286,8 +1310,143 @@ local function close_overlays(except)
         p.sharePanel.who:ClearFocus()
         p.sharePanel:Hide()
     end
+    if except ~= "low" and p.lowPanel and p.lowPanel:IsShown() then
+        p.lowPanel.edit:ClearFocus()
+        p.lowPanel:Hide()
+    end
 end
 UI.CloseOverlays = close_overlays
+
+-- the early-warning editor: one small panel for the item you clicked
+local function build_low(p)
+    local f = CreateFrame("Frame", nil, p)
+    f:SetSize(CW - 40, 150)
+    f:SetPoint("TOP", p, "TOP", 0, -84)
+    f:SetFrameLevel(p:GetFrameLevel() + 40)
+    f:EnableMouse(true)
+    local bg = tex(f, "BACKGROUND", C.bg, 1)
+    bg:SetAllPoints()
+    border(f, C.orange)
+    f.title = text(f, "GameFontNormal", C.orange)
+    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -10)
+    f.title:SetWidth(CW - 60)
+    f.title:SetText("Early warning")
+    f.item = text(f, "GameFontHighlightSmall", C.text)
+    f.item:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -5)
+    f.item:SetWidth(CW - 60)
+    local l = text(f, "GameFontHighlightSmall", C.muted)
+    l:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -9)
+    l:SetText("Orange at")
+    local function apply(v)
+        local it = f.target
+        if not it then
+            return
+        end
+        v = math.floor(tonumber(v) or 0)
+        if v < 0 then
+            v = 0
+        end
+        if v > 0 and v < it.need then
+            v = it.need -- below what you need it would never show
+        end
+        ns.SetLow(it.id, v)
+        UI.FillLow()
+    end
+    f.minus = UI.Button(f, "-", 20, 20, function()
+        local it = f.target
+        if it then
+            local step = (IsShiftKeyDown and IsShiftKeyDown()) and 10 or 1
+            local v = (it.low or 0) - step
+            if v < it.need then
+                v = 0
+            end
+            apply(v)
+        end
+    end)
+    f.minus:SetPoint("LEFT", l, "RIGHT", 8, 0)
+    f.edit = UI.Edit(f, 54, 20, "off", 4)
+    pcall(f.edit.SetNumeric, f.edit, true)
+    f.edit:SetPoint("LEFT", f.minus, "RIGHT", 3, 0)
+    f.edit:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        apply(self:GetText())
+    end)
+    f.plus = UI.Button(f, "+", 20, 20, function()
+        local it = f.target
+        if it then
+            local step = (IsShiftKeyDown and IsShiftKeyDown()) and 10 or 1
+            local v = math.max(it.need, (it.low or 0) + step)
+            if (it.low or 0) == 0 then
+                v = it.need + step - 1
+            end
+            apply(math.min(ns.MAX_NEED, v))
+        end
+    end)
+    f.plus:SetPoint("LEFT", f.edit, "RIGHT", 3, 0)
+    local l2 = text(f, "GameFontHighlightSmall", C.muted)
+    l2:SetPoint("LEFT", f.plus, "RIGHT", 8, 0)
+    l2:SetText("or fewer")
+    f.info = text(f, "GameFontDisableSmall", C.muted)
+    f.info:SetPoint("TOPLEFT", l, "BOTTOMLEFT", 0, -12)
+    f.info:SetWidth(CW - 60)
+    f.info:SetWordWrap(true)
+    f.info:SetJustifyV("TOP")
+    f.info:SetHeight(40)
+    f.off = UI.Button(f, "Turn off", 70, 20, function()
+        apply(0)
+    end)
+    f.off:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 8)
+    f.done = UI.Button(f, "Done", 60, 20, function()
+        if f.edit:HasFocus() then
+            apply(f.edit:GetText())
+        end
+        f.edit:ClearFocus()
+        f:Hide()
+    end)
+    f.done:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 8)
+    f:Hide()
+    p.lowPanel = f
+    return f
+end
+
+function UI.FillLow()
+    local p = pages.bag
+    local f = p and p.lowPanel
+    if not f or not f:IsShown() then
+        return
+    end
+    local it = f.target
+    if not it or not ns.FindItem(it.id) then
+        f:Hide() -- the item was removed or the list changed
+        return
+    end
+    f.item:SetText(ns.ItemName(it))
+    local low = it.low or 0
+    if not f.edit:HasFocus() then
+        f.edit:SetText(low > 0 and ns.N(low) or "")
+        f.edit.UpdatePlaceholder()
+    end
+    f.minus:SetEnabled(low > 0)
+    f.plus:SetEnabled(low < ns.MAX_NEED)
+    f.off:SetEnabled(low > 0)
+    if low > 0 then
+        f.info:SetText("Orange from " .. ns.N(low) .. " down to " .. ns.N(it.need) .. ", red under " .. ns.N(it.need) .. ". Silent unless you turn on chat or sound in Settings.")
+    else
+        f.info:SetText("Off. Set an amount to see this item orange before it runs out (you need " .. ns.N(it.need) .. ").")
+    end
+end
+
+function UI.OpenLow(it)
+    local p = pages.bag
+    if not p or not it then
+        return
+    end
+    local f = p.lowPanel or build_low(p)
+    close_overlays("low")
+    f.target = it
+    f:Show()
+    UI.FillLow()
+end
 
 function UI.ToggleProfiles(want)
     local p = pages.bag
@@ -1458,15 +1617,20 @@ function UI.RefreshBag()
     local sc = STATE_COLOR[st]
     p.state.label:SetTextColor(sc[1], sc[2], sc[3])
     p.state:SetEdge(st == "active" and C.green or C.line)
-    local total, miss = #items, 0
+    local suffix = (st == "quiet" and "  (quiet: no alerts)") or (st == "off" and "  (list is off)") or ""
+    local total, miss, lowN = #items, 0, 0
     for _, it in ipairs(items) do
         if (ns.counts[it.id] or 0) < it.need then
             miss = miss + 1
+        elseif ns.IsLow(it) then
+            lowN = lowN + 1
         end
     end
-    local suffix = (st == "quiet" and "  (quiet: no alerts)") or (st == "off" and "  (list is off)") or ""
+    if lowN > 0 then
+        suffix = "  |cffff9a1e" .. ns.N(lowN) .. " low|r" .. suffix
+    end
     if total == 0 then
-        p.status:SetText(st ~= "active" and ns.Trim(suffix) or "")
+        p.status:SetText(st ~= "active" and ns.Trim((string.gsub(suffix, "|c%x+.-|r", ""))) or "")
         p.status:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
     elseif miss == 0 then
         p.status:SetTextColor(C.green[1], C.green[2], C.green[3])
@@ -1479,6 +1643,7 @@ function UI.RefreshBag()
     UI.RefreshPicker()
     UI.RefreshProfiles()
     UI.RefreshShare()
+    UI.FillLow()
 end
 
 -- --------------------------------------------------------- settings page
@@ -1496,16 +1661,50 @@ local function build_settings(p)
     local master = function()
         return not ns.db.opts.alerts
     end
+    -- the options scroll (mouse wheel); size and reset stay fixed at the bottom
+    local viewH = CH - 28
+    local sf = CreateFrame("ScrollFrame", nil, p)
+    sf:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    sf:SetSize(CW, viewH)
+    local body = CreateFrame("Frame", nil, sf)
+    body:SetSize(CW - 10, viewH)
+    sf:SetScrollChild(body)
+    p.scroll, p.body = sf, body
+    local track = tex(p, "ARTWORK", C.track)
+    track:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+    track:SetSize(4, viewH)
+    local thumb = tex(p, "OVERLAY", C.thumb)
+    thumb:SetWidth(4)
+    p.offset = 0
+    p.SetOffset = function(self, v)
+        local max = math.max(0, (self.bodyH or 0) - viewH)
+        v = math.max(0, math.min(max, math.floor((v or 0) + 0.5)))
+        self.offset = v
+        sf:SetVerticalScroll(v)
+        local show = max > 0
+        track:SetShown(show)
+        thumb:SetShown(show)
+        if show then
+            local th = math.max(24, viewH * viewH / self.bodyH)
+            thumb:SetHeight(th)
+            thumb:ClearAllPoints()
+            thumb:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, -(viewH - th) * v / max)
+        end
+    end
+    sf:EnableMouseWheel(true)
+    sf:SetScript("OnMouseWheel", function(_, delta)
+        p:SetOffset(p.offset - (delta or 0) * 42)
+    end)
     local rows = {}
     local function add(label, desc, key, indent, dim)
         local g, s = o(key)
-        local c = check(p, CW, label, desc, g, s, indent)
+        local c = check(body, CW - 10, label, desc, g, s, indent)
         c.dimmed = dim
         rows[#rows + 1] = c
         return c
     end
     local function head(t)
-        local fs = text(p, "GameFontNormal", C.accent)
+        local fs = text(body, "GameFontNormal", C.accent)
         fs:SetText(t)
         rows[#rows + 1] = fs
     end
@@ -1514,27 +1713,31 @@ local function build_settings(p)
     add("When I log in", nil, "onLogin", 18, master)
     add("When I enter a dungeon or raid", nil, "onInstance", 18, master)
     add("On a ready check", nil, "onReadyCheck", 18, master)
-    add("When an item runs out or gets low", "Example: you drink your last potion.", "onDrop", 18, master)
+    add("When an item drops under what I need", "Example: you drink your last potion.", "onDrop", 18, master)
     add("Wait until combat ends", "The \"running low\" alert waits for the end of the fight.", "combatWait", 18, master)
     add("Play a sound", nil, "sound", 18, master)
     add("Show it in the middle of the screen", nil, "center", 18, master)
     add("Write it in chat (with item links)", "With this and the middle-of-screen message both off, chat is used anyway.", "chat", 18, master)
+    head("Getting low (orange)")
+    add("Orange counter on the buttons", "Counts items at or under their early-warning amount. Set it per item: click the count in the Bag list.", "lowBadge", 0)
+    add("Write it in chat when an item gets low", "Off by default: orange is meant to be quiet.", "lowChat", 18)
+    add("Play a soft click when an item gets low", "Off by default.", "lowSound", 18)
     head("Counting")
     add("Count items in my bank too", "Off: only the bags count, the safe choice for \"do I have it with me\".", "bank", 0)
     head("Buttons")
-    local mmc = check(p, CW, "Show the minimap button", "On the edge of the minimap; drag it around the edge.", function()
+    local mmc = check(body, CW - 10, "Show the minimap button", "On the edge of the minimap; drag it around the edge.", function()
         return ns.db.ui.minimap
     end, function(v)
         ns.db.ui.minimap = v and true or false
     end, 0)
     rows[#rows + 1] = mmc
-    local show = check(p, CW, "Show the floating button", "Hidden: open the notebook with /bnote or the minimap button.", function()
+    local show = check(body, CW - 10, "Show the floating button", "Hidden: open the notebook with /bnote or the minimap button.", function()
         return not ns.db.ui.hidden
     end, function(v)
         ns.db.ui.hidden = not v
     end, 0)
     rows[#rows + 1] = show
-    local lock = check(p, CW, "Lock both buttons in place", nil, function()
+    local lock = check(body, CW - 10, "Lock both buttons in place", nil, function()
         return ns.db.ui.locked
     end, function(v)
         ns.db.ui.locked = v and true or false
@@ -1547,9 +1750,12 @@ local function build_settings(p)
         if isHead and y ~= 0 then
             y = y - 6
         end
-        r:SetPoint("TOPLEFT", p, "TOPLEFT", 0, y)
+        r:SetPoint("TOPLEFT", body, "TOPLEFT", 0, y)
         y = y - (isHead and 18 or 21)
     end
+    p.bodyH = -y + 4
+    body:SetHeight(math.max(viewH, p.bodyH))
+    p:SetOffset(0)
     p.checks = {}
     for _, r in ipairs(rows) do
         if r.isCheck then
@@ -1804,10 +2010,14 @@ function UI.FillPeek()
     end
     local total = ns.char and ns.OnItemCount() or 0
     local m = ns.missingOn
+    local lw = ns.lowOn or {}
     local c
     if total == 0 then
         c = C.muted
         peek.title:SetText("Nothing to check: lists empty or off")
+    elseif #m == 0 and #lw > 0 then
+        c = C.orange
+        peek.title:SetText("All packed, " .. ns.N(#lw) .. " getting low")
     elseif #m == 0 then
         c = C.green
         peek.title:SetText("All " .. ns.N(total) .. " packed")
@@ -1821,9 +2031,18 @@ function UI.FillPeek()
     peek.title:SetTextColor(c[1], c[2], c[3])
     peek.bar:SetColorTexture(c[1], c[2], c[3], 1)
     local y = -32
+    local shown = {}
+    for _, it in ipairs(m) do
+        shown[#shown + 1] = it
+    end
+    for _, it in ipairs(lw) do
+        shown[#shown + 1] = it
+    end
     for i, r in ipairs(peek.rows) do
-        local it = m[i]
+        local it = shown[i]
         if it then
+            local rc = (i > #m) and C.orange or C.red
+            r.count:SetTextColor(rc[1], rc[2], rc[3])
             r.icon:SetTexture(ns.ItemIcon(it.id))
             r.icon:ClearAllPoints()
             r.icon:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, y)
@@ -1844,9 +2063,9 @@ function UI.FillPeek()
         end
     end
     peek.more:ClearAllPoints()
-    if #m > #peek.rows then
+    if #shown > #peek.rows then
         peek.more:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, y - 1)
-        peek.more:SetText("...and " .. ns.N(#m - #peek.rows) .. " more")
+        peek.more:SetText("...and " .. ns.N(#shown - #peek.rows) .. " more")
         peek.more:Show()
         y = y - 16
     else
@@ -1955,6 +2174,27 @@ local function ring_button(name, parent)
     badge.n:SetPoint("CENTER", badge, "CENTER", 0, 0)
     badge:Hide()
     btn.badge = badge
+    -- orange dot: items getting low (sits left of the red one when both show)
+    local low = CreateFrame("Frame", nil, btn)
+    low:SetSize(15, 15)
+    low:SetPoint("CENTER", btn, "TOPLEFT", 27, -4)
+    low:SetFrameLevel(btn:GetFrameLevel() + 3)
+    low.dot = low:CreateTexture(nil, "BACKGROUND")
+    low.dot:SetAllPoints()
+    local okLow = pcall(low.dot.SetTexture, low.dot, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    low.dot:SetVertexColor(1, 0.55, 0.05, 1)
+    if not okLow then
+        low.dot:SetColorTexture(1, 0.55, 0.05, 1)
+    end
+    low.ring = low:CreateTexture(nil, "BORDER")
+    low.ring:SetPoint("TOPLEFT", low, "TOPLEFT", -1, 1)
+    low.ring:SetPoint("BOTTOMRIGHT", low, "BOTTOMRIGHT", 1, -1)
+    pcall(low.ring.SetTexture, low.ring, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    low.ring:SetVertexColor(0.12, 0.05, 0, 0.8)
+    low.n = text(low, "GameFontHighlightSmall", { 0.1, 0.05, 0 }, "CENTER")
+    low.n:SetPoint("CENTER", low, "CENTER", 0, 0)
+    low:Hide()
+    btn.lowBadge = low
 
     btn:SetScript("OnClick", function(self, button)
         if take_cursor() then
@@ -2133,9 +2373,14 @@ local function refresh_badge()
     end
     local miss = #ns.missing
     local warn = miss > 0
+    local lowN = ns.db.opts.lowBadge and #ns.low or 0
     for _, b in ipairs({ btn, mm }) do
         b.badge:SetShown(warn)
         b.badge.n:SetText(miss > 9 and "9+" or ns.N(miss))
+        b.lowBadge:SetShown(lowN > 0)
+        b.lowBadge.n:SetText(lowN > 9 and "9+" or ns.N(lowN))
+        b.lowBadge:ClearAllPoints()
+        b.lowBadge:SetPoint("CENTER", b, "TOPLEFT", warn and 12 or 27, -4)
         b.warn = warn
         if warn then
             b.ring:SetVertexColor(1, 0.3, 0.3)
@@ -2370,6 +2615,7 @@ end)
 
 ns.On("options", function()
     apply_button()
+    refresh_badge()
     if win then
         apply_pos(win, "window", 0, 40)
         if win:IsShown() and view == "settings" then
