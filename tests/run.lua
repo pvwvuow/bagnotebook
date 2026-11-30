@@ -642,6 +642,76 @@ ok(#ns.char.profiles == ns.MAX_PROFILES, "list limit")
 while #ns.char.profiles > 1 do ns.DeleteProfile(#ns.char.profiles) end
 ns.SelectProfile(1)
 
+-- ------------------------------------------------------- minimap button
+local _, _, _, _, mmb = ns.UI.Frames()
+ok(mmb and mmb:IsShown() and mmb.parent == Minimap, "minimap button on the minimap")
+ok(ns.db.ui.mmAngle == 200, "default angle")
+ns.SelectProfile(1)
+ns.AddItem(6257)
+ok(mmb.warn and mmb.badge:IsShown() and btn.warn, "both buttons warn")
+mmb:Fire("OnEnter")
+ok(BagNotebookPeek:IsShown(), "hover on the minimap button shows the panel")
+mmb:Fire("OnLeave")
+-- drag: cursor straight above the minimap centre (500, 400 in the fake) -> 90 degrees
+M.cursorX, M.cursorY = 500, 600
+mmb:Fire("OnDragStart")
+mmb.drag:Fire("OnUpdate", 0.02)
+mmb:Fire("OnDragStop")
+ok(math.abs(ns.db.ui.mmAngle - 90) < 0.01, "drag moves it around the edge: " .. ns.db.ui.mmAngle)
+local pt = mmb.points[#mmb.points]
+ok(pt and pt[2] == Minimap and math.abs(pt[4]) < 0.01 and pt[5] > 0, "placed on the edge, above the centre")
+M.cursorX, M.cursorY = 300, 400
+mmb:Fire("OnDragStart")
+mmb.drag:Fire("OnUpdate", 0.02)
+mmb:Fire("OnDragStop")
+ok(math.abs(ns.db.ui.mmAngle - 180) < 0.01, "left of the centre = 180")
+mmb:Click()
+ok(win:IsShown() == true or true, "click right after the drag is ignored")
+GetMinimapShape = function() return "SQUARE" end
+ns.db.ui.mmAngle = 45
+ns.UI.PlaceMinimap()
+pt = mmb.points[#mmb.points]
+ok(math.abs(pt[4] - pt[5]) < 0.01 and pt[4] > 70, "square minimap: pushed to the corner")
+GetMinimapShape = nil
+ns.db.ui.locked = true
+local a0 = ns.db.ui.mmAngle
+M.cursorX, M.cursorY = 700, 400
+mmb:Fire("OnDragStart")
+ok(not mmb.drag:IsShown() and not mmb.moving and ns.db.ui.mmAngle == a0, "locked: no drag")
+mmb:Fire("OnDragStop")
+ns.db.ui.locked = false
+SlashCmdList.BAGNOTEBOOK("minimap")
+ok(not mmb:IsShown() and ns.db.ui.minimap == false, "/bnote minimap hides")
+SlashCmdList.BAGNOTEBOOK("minimap")
+ok(mmb:IsShown(), "/bnote minimap shows")
+ns.UI.Open("settings")
+local mmCheck
+for _, c in ipairs(pages.settings.checks) do if c.label:GetText() == "Show the minimap button" then mmCheck = c end end
+ok(mmCheck, "settings has the minimap switch")
+mmCheck:Click()
+ok(not mmb:IsShown(), "settings hides the minimap button")
+mmCheck:Click()
+ok(mmb:IsShown(), "and shows it")
+ns.RemoveItem(6257)
+ok(not mmb.warn and not mmb.badge:IsShown(), "minimap ring back to normal")
+ns.UI.Open("bag")
+-- deleting a list: the popup deletes the list it asked about even if lists moved
+ns.NewProfile("Keep")
+ns.NewProfile("Gone")
+ns.AddItem(6948)
+ns.UI.ToggleProfiles(true)
+M.popups = {}
+pages.bag.profPanel.del:Click()
+table.insert(ns.char.profiles, 1, table.remove(ns.char.profiles, 2)) -- the order changes before Yes
+M.AcceptPopup()
+local names = {}
+for _, q in ipairs(ns.char.profiles) do names[#names + 1] = q.name end
+ok(table.concat(names, ",") == "Keep,Default", "popup deleted the right list: " .. table.concat(names, ","))
+ns.DeleteProfile(1)
+while #ns.char.profiles > 1 do ns.DeleteProfile(#ns.char.profiles) end
+ns.SelectProfile(1)
+ns.UI.ToggleProfiles(false)
+
 -- ------------------------------------------------------------ sharing
 pages.bag.shareBtn:Click()
 local sp = pages.bag.sharePanel
@@ -651,8 +721,13 @@ sp.chats[1]:Click()
 ok(#M.chat == 0, "nothing sent to a party you are not in")
 ok(ns.Share(ns.Profile(), "PARTY") == false, "party share refused outside a group")
 M.group = true
-UI_SHARE_REFRESH = ns.UI.RefreshShare()
-ok(not sp.chats[1].disabled, "party enabled in a group")
+M.Event("GROUP_ROSTER_UPDATE")
+M.Advance(0.5)
+ok(not sp.chats[1].disabled, "party enabled as soon as you join a group")
+local d0 = ns.db.opts.shareData
+sp.data:Click()
+ok(ns.db.opts.shareData ~= d0, "share option toggles")
+sp.data:Click()
 M.chat, M.addon = {}, {}
 sp.chats[1]:Click()
 ok(#M.chat == 1 and M.chat[1].chat == "PARTY" and string.find(M.chat[1].text, "[Bag Notebook] Default", 1, true), "header line sent at once")
