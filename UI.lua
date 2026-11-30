@@ -1,0 +1,1625 @@
+-- Bag Notebook - UI.lua: the floating button and the window.
+-- Window = Notes tab (list + editor), Bag list tab (packing list + "From bags"
+-- picker) and a Settings page behind the gear. Plain frames only, no XML and no
+-- Blizzard templates, so it looks and works the same on every client.
+
+local _, ns = ...
+if type(ns) ~= "table" then
+    ns = _G.BagNotebook
+end
+
+local UI = {}
+ns.UI = UI
+
+local C = {
+    bg = { 0.055, 0.058, 0.07, 0.95 },
+    head = { 0.09, 0.095, 0.115, 1 },
+    field = { 0.03, 0.032, 0.04, 0.9 },
+    btn = { 0.14, 0.145, 0.17, 1 },
+    line = { 1, 1, 1, 0.09 },
+    accent = { 1, 0.784, 0.25, 1 },
+    text = { 0.93, 0.93, 0.94, 1 },
+    muted = { 0.58, 0.6, 0.65, 1 },
+    red = { 1, 0.38, 0.38, 1 },
+    green = { 0.36, 0.88, 0.47, 1 },
+    track = { 1, 1, 1, 0.05 },
+    thumb = { 1, 1, 1, 0.28 },
+}
+UI.C = C
+
+local W, H = 340, 440 -- window
+local CW, CH = 324, 372 -- content area
+local BOOK_ICON = "Interface\\Icons\\INV_Misc_Book_09"
+
+-- ------------------------------------------------------------------ widgets
+local function tex(parent, layer, c, a)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
+    if c then
+        t:SetColorTexture(c[1], c[2], c[3], a or c[4] or 1)
+    end
+    return t
+end
+
+local function set_font(obj, name)
+    local fo = _G[name]
+    if fo then
+        obj:SetFontObject(fo)
+    else
+        obj:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 12, "")
+    end
+end
+
+local function text(parent, font, c, justify, layer)
+    local fs = parent:CreateFontString(nil, layer or "OVERLAY")
+    set_font(fs, font or "GameFontHighlightSmall")
+    c = c or C.text
+    fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+    fs:SetJustifyH(justify or "LEFT")
+    fs:SetWordWrap(false)
+    return fs
+end
+
+local function border(f, c)
+    c = c or C.line
+    f.edges = {}
+    for i, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+        local t = tex(f, "BORDER", c)
+        if side == "TOP" or side == "BOTTOM" then
+            t:SetPoint(side .. "LEFT")
+            t:SetPoint(side .. "RIGHT")
+            t:SetHeight(1)
+        else
+            t:SetPoint("TOP" .. side)
+            t:SetPoint("BOTTOM" .. side)
+            t:SetWidth(1)
+        end
+        f.edges[i] = t
+    end
+    f.SetEdge = function(self, cc)
+        for _, t in ipairs(self.edges) do
+            t:SetColorTexture(cc[1], cc[2], cc[3], cc[4] or 1)
+        end
+    end
+end
+
+local function tip(f, title, body)
+    f:HookScript("OnEnter", function(self)
+        if not GameTooltip then
+            return
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(title, 1, 1, 1)
+        if body then
+            GameTooltip:AddLine(body, 0.8, 0.8, 0.8, true)
+        end
+        GameTooltip:Show()
+    end)
+    f:HookScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+end
+
+function UI.Button(parent, label, w, h, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, h)
+    b.bg = tex(b, "BACKGROUND", C.btn)
+    b.bg:SetAllPoints()
+    border(b)
+    local hl = tex(b, "HIGHLIGHT", C.accent, 0.12)
+    hl:SetAllPoints()
+    b.label = text(b, "GameFontHighlightSmall", C.text, "CENTER")
+    b.label:SetPoint("LEFT", b, "LEFT", 3, 0)
+    b.label:SetPoint("RIGHT", b, "RIGHT", -3, 0)
+    b.label:SetText(label)
+    b:SetScript("OnClick", function(self, button)
+        if onClick then
+            ns.Safe("click", onClick, self, button)
+        end
+    end)
+    b:SetScript("OnDisable", function(self)
+        self.label:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+    end)
+    b:SetScript("OnEnable", function(self)
+        self.label:SetTextColor(C.text[1], C.text[2], C.text[3])
+    end)
+    return b
+end
+
+function UI.Edit(parent, w, h, placeholder, maxLetters)
+    local e = CreateFrame("EditBox", nil, parent)
+    e:SetSize(w, h)
+    e:SetAutoFocus(false)
+    set_font(e, "ChatFontNormal")
+    e:SetTextColor(C.text[1], C.text[2], C.text[3])
+    e:SetTextInsets(6, 6, 0, 0)
+    if maxLetters then
+        e:SetMaxLetters(maxLetters)
+    end
+    local bg = tex(e, "BACKGROUND", C.field)
+    bg:SetAllPoints()
+    border(e)
+    e.ph = text(e, "GameFontDisableSmall", C.muted)
+    e.ph:SetPoint("LEFT", e, "LEFT", 7, 0)
+    e.ph:SetPoint("RIGHT", e, "RIGHT", -6, 0)
+    e.ph:SetText(placeholder or "")
+    local function ph()
+        e.ph:SetShown(e:GetText() == "" and not e:HasFocus())
+    end
+    e.UpdatePlaceholder = ph
+    e:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+    end)
+    e:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+    end)
+    e:SetScript("OnEditFocusGained", function(self)
+        self:SetEdge(C.accent)
+        ph()
+    end)
+    e:SetScript("OnEditFocusLost", function(self)
+        self:SetEdge(C.line)
+        self:HighlightText(0, 0)
+        ph()
+    end)
+    e:SetScript("OnTextChanged", ph)
+    ph()
+    return e
+end
+
+-- vertical scroll bar: onChange(value) when the player drags it
+function UI.Bar(parent, h, onChange)
+    local s = CreateFrame("Slider", nil, parent)
+    s:SetSize(6, h)
+    pcall(s.SetOrientation, s, "VERTICAL")
+    s:EnableMouse(true)
+    local track = tex(s, "BACKGROUND", C.track)
+    track:SetAllPoints()
+    local thumb = tex(s, "OVERLAY", C.thumb)
+    thumb:SetSize(6, 30)
+    if not pcall(s.SetThumbTexture, s, thumb) then
+        pcall(s.SetThumbTexture, s, "Interface\\Buttons\\WHITE8X8")
+    end
+    s.thumb = thumb
+    s:SetMinMaxValues(0, 0)
+    pcall(s.SetValueStep, s, 1)
+    pcall(s.SetObeyStepOnDrag, s, true)
+    s:SetValue(0)
+    local quiet = false
+    s:SetScript("OnValueChanged", function(_, v)
+        if not quiet then
+            ns.Safe("bar", onChange, v)
+        end
+    end)
+    -- max = scroll range, value = position, frac = visible part (thumb size)
+    s.Set = function(self, max, value, frac)
+        max = math.max(0, tonumber(max) or 0)
+        quiet = true
+        self:SetMinMaxValues(0, max)
+        self:SetValue(math.min(max, math.max(0, tonumber(value) or 0)))
+        quiet = false
+        if frac then
+            thumb:SetHeight(math.max(18, math.min(h, h * frac)))
+        end
+        self:SetShown(max > 0)
+    end
+    s:Hide()
+    return s
+end
+
+-- a list with a fixed pool of rows: make(list, width) -> row, fill(row, item, index)
+function UI.List(parent, w, h, rowH, make, fill)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(w, h)
+    f.data, f.rows, f.offset = {}, {}, 0
+    f.visible = math.max(1, math.floor(h / rowH))
+    f.bar = UI.Bar(f, h, function(v)
+        f:SetOffset(math.floor((tonumber(v) or 0) + 0.5), true)
+    end)
+    f.bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    for i = 1, f.visible do
+        local r = make(f, w - 10)
+        r:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(i - 1) * rowH)
+        r:Hide()
+        f.rows[i] = r
+    end
+    f.empty = text(f, "GameFontDisable", C.muted, "CENTER")
+    f.empty:SetPoint("CENTER", f, "CENTER", -5, 0)
+    f.empty:SetWidth(w - 40)
+    f.empty:SetWordWrap(true)
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function(self, delta)
+        local step = (IsShiftKeyDown and IsShiftKeyDown()) and self.visible or 1
+        self:SetOffset(self.offset - delta * step)
+    end)
+    function f:SetOffset(v, fromBar)
+        local max = math.max(0, #self.data - self.visible)
+        v = math.floor(math.max(0, math.min(max, tonumber(v) or 0)))
+        self.offset = v
+        if not fromBar then
+            self.bar:Set(max, v, self.visible / math.max(1, #self.data))
+        end
+        self:Redraw()
+    end
+    function f:SetData(list, emptyText)
+        self.data = list or {}
+        self.empty:SetText(emptyText or "")
+        self.empty:SetShown(#self.data == 0)
+        self:SetOffset(self.offset)
+    end
+    function f:Redraw()
+        for i, r in ipairs(self.rows) do
+            local item = self.data[self.offset + i]
+            if item ~= nil then
+                r.item = item
+                ns.Safe("row", fill, r, item, self.offset + i)
+                r:Show()
+            else
+                r.item = nil
+                r:Hide()
+            end
+        end
+    end
+    function f:ScrollToEnd()
+        self:SetOffset(#self.data)
+    end
+    return f
+end
+
+local function check(parent, w, label, desc, get, set, indent)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, 22)
+    local box = CreateFrame("Frame", nil, b)
+    box:SetSize(14, 14)
+    box:SetPoint("LEFT", b, "LEFT", indent or 0, 0)
+    local bg = tex(box, "BACKGROUND", C.field)
+    bg:SetAllPoints()
+    border(box)
+    local mark = tex(box, "ARTWORK", C.accent)
+    mark:SetPoint("TOPLEFT", box, "TOPLEFT", 3, -3)
+    mark:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -3, 3)
+    local hl = tex(b, "HIGHLIGHT", C.accent, 0.06)
+    hl:SetAllPoints()
+    b.label = text(b, "GameFontHighlightSmall", C.text)
+    b.label:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    b.label:SetPoint("RIGHT", b, "RIGHT", -2, 0)
+    b.label:SetText(label)
+    if desc then
+        tip(b, label, desc)
+    end
+    b.isCheck = true
+    b.Update = function(self)
+        local on = get() and true or false
+        local dim = self.dimmed and self.dimmed() or false
+        mark:SetShown(on)
+        mark:SetAlpha(dim and 0.35 or 1)
+        local c = dim and C.muted or C.text
+        self.label:SetTextColor(c[1], c[2], c[3])
+    end
+    b:SetScript("OnClick", function(self)
+        ns.Safe("option", set, not get())
+        ns.Fire("options")
+    end)
+    return b
+end
+
+-- ---------------------------------------------------------- positions
+-- saved as a fraction of the screen (survives resolution and UI scale changes)
+local function clamp01(v)
+    return math.max(0, math.min(1, v))
+end
+
+local function screen()
+    local s = UIParent:GetEffectiveScale()
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    if not s or not w or not h or s <= 0 or w <= 0 or h <= 0 then
+        return nil
+    end
+    return w * s, h * s
+end
+
+local function save_pos(f, key)
+    local cx, cy = f:GetCenter()
+    local sw, sh = screen()
+    local s = f:GetEffectiveScale()
+    if not cx or not cy or not sw or not s or s <= 0 then
+        return
+    end
+    ns.db.ui[key] = { x = clamp01(cx * s / sw), y = clamp01(cy * s / sh) }
+end
+
+local function apply_pos(f, key, dx, dy)
+    f:ClearAllPoints()
+    local p = ns.db.ui[key]
+    local sw, sh = screen()
+    local s = f:GetEffectiveScale()
+    if p and sw and s and s > 0 then
+        f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", p.x * sw / s, p.y * sh / s)
+    else
+        f:SetPoint("CENTER", UIParent, "CENTER", dx or 0, dy or 0)
+    end
+end
+
+local function make_movable(f, handle, key, canMove, dx, dy)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    handle:EnableMouse(true)
+    handle:RegisterForDrag("LeftButton")
+    handle:SetScript("OnDragStart", function()
+        if canMove and not canMove() then
+            return
+        end
+        f.moving = true
+        f:StartMoving()
+    end)
+    handle:SetScript("OnDragStop", function()
+        if not f.moving then
+            return
+        end
+        f.moving = false
+        f:StopMovingOrSizing()
+        if f.SetUserPlaced then
+            pcall(f.SetUserPlaced, f, false)
+        end
+        save_pos(f, key)
+        apply_pos(f, key, dx, dy)
+        f.draggedAt = GetTime()
+    end)
+    f:HookScript("OnHide", function()
+        if f.moving then
+            f.moving = false
+            f:StopMovingOrSizing()
+            save_pos(f, key)
+        end
+    end)
+end
+
+-- ------------------------------------------------------------- state
+local win, btn
+local pages = {}
+local view = "notes" -- notes / editor / bag / settings
+local editing = nil -- the note open in the editor
+local tabs = {}
+UI.state = function()
+    return view, editing
+end
+
+local function cursor_item()
+    if type(GetCursorInfo) ~= "function" then
+        return nil
+    end
+    local kind, id, link = GetCursorInfo()
+    if kind ~= "item" then
+        return nil
+    end
+    return tonumber(id) or ns.LinkID(link)
+end
+
+local hint_token = 0
+local function hint(msg, bad)
+    local p = pages.bag
+    if not p then
+        if msg then
+            ns.Print(msg)
+        end
+        return
+    end
+    hint_token = hint_token + 1
+    local t = hint_token
+    if msg then
+        local c = bad and C.red or C.green
+        p.hint:SetTextColor(c[1], c[2], c[3])
+        p.hint:SetText(msg)
+        ns.After(5, function()
+            if t == hint_token then
+                hint(nil)
+            end
+        end)
+    else
+        p.hint:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+        p.hint:SetText("Drag items onto the list, or use From bags. - and + set how many.")
+    end
+end
+
+-- add an item from any source; tells the player what happened
+function UI.AddItem(id)
+    local ok, msg, it = ns.AddItem(id)
+    if ok then
+        local name = ns.ItemName(it)
+        hint("Added " .. name .. ".")
+        if not (win and win:IsShown() and view == "bag") then
+            ns.Print("added " .. name .. " to your bag list.")
+        end
+        if pages.bag and pages.bag.list then
+            pages.bag.list:ScrollToEnd()
+        end
+    else
+        hint(msg, true)
+        if not (win and win:IsShown() and view == "bag") then
+            ns.Print(msg)
+        end
+    end
+    return ok
+end
+
+-- the item on the cursor (dragged from a bag) goes on the list; the item
+-- itself stays where it was
+local function take_cursor()
+    local id = cursor_item()
+    if not id then
+        return false
+    end
+    if ClearCursor then
+        ClearCursor()
+    end
+    UI.AddItem(id)
+    return true
+end
+UI.TakeCursor = take_cursor
+
+local function drop_target(f)
+    f:EnableMouse(true)
+    f:SetScript("OnReceiveDrag", take_cursor)
+    f:HookScript("OnMouseUp", function()
+        if cursor_item() then
+            take_cursor()
+        end
+    end)
+end
+
+-- ----------------------------------------------------------- notes pages
+local finish_edit, open_note, show
+
+local function build_notes(p)
+    p.new = UI.Button(p, "+ New note", 92, 22, function()
+        local n, err = ns.NewNote()
+        if not n then
+            ns.Print(err)
+            return
+        end
+        open_note(n.id, true)
+    end)
+    p.new:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    p.search = UI.Edit(p, CW - 98, 22, "Search notes", 60)
+    p.search:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+    p.search:HookScript("OnTextChanged", function()
+        p.list.offset = 0
+        UI.RefreshNotes()
+    end)
+    p.list = UI.List(p, CW, CH - 30, 38, function(list, w)
+        local r = CreateFrame("Button", nil, list)
+        r:SetSize(w, 36)
+        local hl = tex(r, "HIGHLIGHT", C.accent, 0.07)
+        hl:SetAllPoints()
+        local sep = tex(r, "BORDER", C.line)
+        sep:SetPoint("BOTTOMLEFT")
+        sep:SetPoint("BOTTOMRIGHT")
+        sep:SetHeight(1)
+        r.title = text(r, "GameFontHighlight", C.text)
+        r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 6, -4)
+        r.title:SetPoint("RIGHT", r, "RIGHT", -86, 0)
+        r.date = text(r, "GameFontDisableSmall", C.muted, "RIGHT")
+        r.date:SetPoint("TOPRIGHT", r, "TOPRIGHT", -4, -5)
+        r.date:SetWidth(80)
+        r.sub = text(r, "GameFontDisableSmall", C.muted)
+        r.sub:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 6, 5)
+        r.sub:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+        r:SetScript("OnClick", function(self)
+            if self.item then
+                open_note(self.item.id)
+            end
+        end)
+        return r
+    end, function(r, n)
+        r.title:SetText(ns.NoteTitle(n))
+        r.date:SetText((n.updated or 0) > 0 and date("%d %b %H:%M", n.updated) or "")
+        local pv = ns.NotePreview(n)
+        r.sub:SetText(pv ~= "" and pv or " ")
+    end)
+    p.list:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
+end
+
+function UI.RefreshNotes()
+    local p = pages.notes
+    if not p then
+        return
+    end
+    local filter = p.search:GetText()
+    local data = ns.NotesSorted(filter)
+    local empty
+    if #ns.db.notes == 0 then
+        empty = "No notes yet.\nClick + New note to write one."
+    else
+        empty = "No note has \"" .. ns.Plain(filter) .. "\" in it."
+    end
+    p.list:SetData(data, empty)
+end
+
+local function build_editor(p)
+    p.back = UI.Button(p, "< Notes", 62, 22, function()
+        show("notes")
+    end)
+    p.back:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    p.del = UI.Button(p, "Delete", 58, 22, function()
+        if not editing then
+            return
+        end
+        if ns.NoteIsEmpty(editing) then
+            ns.DeleteNote(editing.id)
+            editing = nil
+            show("notes")
+            return
+        end
+        if StaticPopupDialogs and StaticPopup_Show then
+            StaticPopup_Show("BAGNOTEBOOK_DELETE_NOTE", ns.Cut(ns.NoteTitle(editing), 60), nil, editing.id)
+        else
+            ns.DeleteNote(editing.id)
+            editing = nil
+            show("notes")
+        end
+    end)
+    p.del:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+    p.title = UI.Edit(p, CW - 62 - 58 - 12, 22, "Title (optional)", ns.MAX_TITLE)
+    p.title:SetPoint("TOPLEFT", p.back, "TOPRIGHT", 6, 0)
+    p.title:HookScript("OnTextChanged", function(self, user)
+        if user and editing then
+            editing.title = self:GetText()
+            editing.updated = time()
+            p.saved:SetText("Saved")
+        end
+    end)
+    local toBody = function()
+        p.body:SetFocus()
+    end
+    p.title:SetScript("OnEnterPressed", toBody)
+    p.title:SetScript("OnTabPressed", toBody)
+
+    local box = CreateFrame("Frame", nil, p)
+    box:SetSize(CW, CH - 30 - 20)
+    box:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
+    local bg = tex(box, "BACKGROUND", C.field)
+    bg:SetAllPoints()
+    border(box)
+    p.box = box
+
+    local sfw, sfh = CW - 22, CH - 30 - 20 - 10
+    local sf = CreateFrame("ScrollFrame", nil, box)
+    sf:SetSize(sfw, sfh)
+    sf:SetPoint("TOPLEFT", box, "TOPLEFT", 7, -5)
+    p.sf = sf
+    local eb = CreateFrame("EditBox", nil, sf)
+    eb:SetMultiLine(true)
+    eb:SetAutoFocus(false)
+    eb:SetWidth(sfw)
+    eb:SetHeight(sfh)
+    eb:SetMaxLetters(ns.MAX_BODY)
+    set_font(eb, "ChatFontNormal")
+    eb:SetTextColor(C.text[1], C.text[2], C.text[3])
+    eb:SetTextInsets(0, 0, 2, 2)
+    sf:SetScrollChild(eb)
+    p.body = eb
+
+    p.bar = UI.Bar(box, sfh, function(v)
+        sf:SetVerticalScroll(v)
+    end)
+    p.bar:SetPoint("TOPRIGHT", box, "TOPRIGHT", -4, -5)
+    local function bar()
+        local range = tonumber(sf:GetVerticalScrollRange()) or 0
+        local total = range + sfh
+        p.bar:Set(range, sf:GetVerticalScroll(), sfh / math.max(1, total))
+    end
+    p.UpdateBar = bar
+    local function ensure_cursor()
+        if not eb.curY then
+            return
+        end
+        local range = tonumber(sf:GetVerticalScrollRange()) or 0
+        local cur = tonumber(sf:GetVerticalScroll()) or 0
+        local top, h = eb.curY, eb.curH or 14
+        if top < cur then
+            cur = top
+        elseif top + h > cur + sfh then
+            cur = top + h - sfh
+        end
+        cur = math.max(0, math.min(range, cur))
+        sf:SetVerticalScroll(cur)
+        bar()
+    end
+    eb:SetScript("OnCursorChanged", function(_, _, y, _, h)
+        eb.curY = -(tonumber(y) or 0)
+        eb.curH = tonumber(h) or 14
+        ensure_cursor()
+        -- the scroll range is updated one frame later: look again then
+        ns.After(0, ensure_cursor)
+    end)
+    eb:SetScript("OnTextChanged", function(self, user)
+        if user and editing then
+            editing.body = self:GetText()
+            editing.updated = time()
+            p.saved:SetText("Saved")
+        end
+        p.count:SetText(ns.N(self:GetNumLetters()) .. " / " .. ns.N(ns.MAX_BODY))
+        sf:UpdateScrollChildRect()
+        bar()
+    end)
+    eb:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+    end)
+    eb:SetScript("OnTabPressed", function(self)
+        self:Insert("    ")
+    end)
+    sf:SetScript("OnScrollRangeChanged", bar)
+    sf:SetScript("OnVerticalScroll", bar)
+    sf:EnableMouseWheel(true)
+    sf:SetScript("OnMouseWheel", function(_, delta)
+        local range = tonumber(sf:GetVerticalScrollRange()) or 0
+        local v = (tonumber(sf:GetVerticalScroll()) or 0) - delta * 28
+        sf:SetVerticalScroll(math.max(0, math.min(range, v)))
+        bar()
+    end)
+    -- a click on the empty part of the page puts the cursor in the text
+    box:EnableMouse(true)
+    box:SetScript("OnMouseDown", function()
+        eb:SetFocus()
+        pcall(eb.SetCursorPosition, eb, eb:GetNumLetters())
+    end)
+    sf:EnableMouse(true)
+    sf:SetScript("OnMouseDown", function()
+        eb:SetFocus()
+    end)
+
+    p.saved = text(p, "GameFontDisableSmall", C.muted)
+    p.saved:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 2, 3)
+    p.count = text(p, "GameFontDisableSmall", C.muted, "RIGHT")
+    p.count:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -2, 3)
+end
+
+open_note = function(id, focusBody)
+    local n = ns.GetNote(id)
+    if not n then
+        show("notes")
+        return
+    end
+    if editing and editing ~= n then
+        finish_edit()
+    end
+    editing = n
+    local p = pages.editor
+    show("editor")
+    p.title:SetText(n.title)
+    p.body:SetText(n.body)
+    p.title:UpdatePlaceholder()
+    p.saved:SetText((n.updated or 0) > 0 and ("Edited " .. date("%d %b %H:%M", n.updated)) or "")
+    p.count:SetText(ns.N(p.body:GetNumLetters()) .. " / " .. ns.N(ns.MAX_BODY))
+    pcall(p.body.SetCursorPosition, p.body, 0)
+    p.sf:SetVerticalScroll(0)
+    p.sf:UpdateScrollChildRect()
+    p.UpdateBar()
+    if focusBody or ns.Trim(n.body) == "" then
+        p.body:SetFocus()
+    end
+end
+UI.OpenNote = open_note
+
+-- leave the editor: the text is saved on every key already; an empty new
+-- note is not kept
+finish_edit = function()
+    local p = pages.editor
+    if p then
+        p.title:ClearFocus()
+        p.body:ClearFocus()
+    end
+    if editing then
+        local n = editing
+        editing = nil
+        if p then
+            -- the boxes are the truth (covers a client that skipped a change event)
+            local t, b = p.title:GetText(), p.body:GetText()
+            if type(t) == "string" and type(b) == "string" and (t ~= n.title or b ~= n.body) then
+                n.title, n.body, n.updated = t, b, time()
+            end
+        end
+        if ns.NoteIsEmpty(n) then
+            ns.DeleteNote(n.id)
+        end
+    end
+end
+UI.FinishEdit = finish_edit
+
+-- -------------------------------------------------------------- bag page
+local function build_bag(p)
+    p.add = UI.Edit(p, CW - 54 - 76 - 8, 22, "Item name or ID", 120)
+    p.add:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    local function add_typed()
+        local id, err = ns.Resolve(p.add:GetText())
+        if not id then
+            hint(err, true)
+            return
+        end
+        if UI.AddItem(id) then
+            p.add:SetText("")
+        end
+    end
+    p.add:SetScript("OnEnterPressed", add_typed)
+    p.addBtn = UI.Button(p, "Add", 54, 22, add_typed)
+    p.addBtn:SetPoint("LEFT", p.add, "RIGHT", 4, 0)
+    p.pick = UI.Button(p, "From bags", 76, 22, function()
+        UI.TogglePicker()
+    end)
+    p.pick:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+    tip(p.pick, "From bags", "Pick items straight from what you carry.")
+
+    p.hint = text(p, "GameFontDisableSmall", C.muted)
+    p.hint:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -28)
+    p.hint:SetWidth(CW - 4)
+
+    local listH = CH - 44 - 28
+    p.list = UI.List(p, CW, listH, 30, function(list, w)
+        local r = CreateFrame("Frame", nil, list)
+        r:SetSize(w, 28)
+        r.bg = tex(r, "BACKGROUND", C.red, 0)
+        r.bg:SetAllPoints()
+        local sep = tex(r, "BORDER", C.line)
+        sep:SetPoint("BOTTOMLEFT")
+        sep:SetPoint("BOTTOMRIGHT")
+        sep:SetHeight(1)
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(22, 22)
+        r.icon:SetPoint("LEFT", r, "LEFT", 3, 0)
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.del = UI.Button(r, "x", 18, 18, function(b)
+            local it = b:GetParent().item
+            if it then
+                local name = ns.ItemName(it)
+                ns.RemoveItem(it.id)
+                hint("Removed " .. name .. ".")
+            end
+        end)
+        r.del:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+        tip(r.del, "Remove from the list")
+        r.plus = UI.Button(r, "+", 18, 18, function(b)
+            local it = b:GetParent().item
+            if it then
+                ns.SetNeed(it.id, it.need + ((IsShiftKeyDown and IsShiftKeyDown()) and 10 or 1))
+            end
+        end)
+        r.plus:SetPoint("RIGHT", r.del, "LEFT", -8, 0)
+        tip(r.plus, "Need one more", "Shift-click: 10 more")
+        r.count = text(r, "GameFontHighlightSmall", C.text, "CENTER")
+        r.count:SetWidth(58)
+        r.count:SetPoint("RIGHT", r.plus, "LEFT", -2, 0)
+        r.minus = UI.Button(r, "-", 18, 18, function(b)
+            local it = b:GetParent().item
+            if it then
+                ns.SetNeed(it.id, it.need - ((IsShiftKeyDown and IsShiftKeyDown()) and 10 or 1))
+            end
+        end)
+        r.minus:SetPoint("RIGHT", r.count, "LEFT", -2, 0)
+        tip(r.minus, "Need one less", "Shift-click: 10 less")
+        r.name = text(r, "GameFontHighlightSmall", C.text)
+        r.name:SetPoint("LEFT", r.icon, "RIGHT", 7, 0)
+        r.name:SetPoint("RIGHT", r.minus, "LEFT", -6, 0)
+        r:EnableMouse(true)
+        r:SetScript("OnEnter", function(self)
+            if not self.item or not GameTooltip then
+                return
+            end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. ns.N(self.item.id))
+            if not ok then
+                GameTooltip:AddLine(ns.ItemName(self.item), 1, 1, 1)
+            end
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("You have " .. ns.N(ns.counts[self.item.id] or 0) .. ", you need " .. ns.N(self.item.need) .. ".", 1, 0.82, 0)
+            GameTooltip:Show()
+        end)
+        r:SetScript("OnLeave", function()
+            if GameTooltip then
+                GameTooltip:Hide()
+            end
+        end)
+        drop_target(r)
+        return r
+    end, function(r, it)
+        local name, _, q, known = ns.ItemName(it)
+        r.icon:SetTexture(ns.ItemIcon(it.id))
+        r.name:SetText(name)
+        if known then
+            r.name:SetTextColor(ns.QualityColor(q))
+        else
+            r.name:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+        end
+        local have = ns.counts[it.id] or 0
+        local short = have < it.need
+        local c = short and C.red or C.green
+        r.count:SetText(ns.N(have) .. " / " .. ns.N(it.need))
+        r.count:SetTextColor(c[1], c[2], c[3])
+        r.bg:SetColorTexture(C.red[1], C.red[2], C.red[3], short and 0.08 or 0)
+        r.minus:SetEnabled(it.need > 1)
+        r.plus:SetEnabled(it.need < ns.MAX_NEED)
+    end)
+    p.list:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -44)
+    drop_target(p.list)
+
+    p.status = text(p, "GameFontHighlightSmall", C.muted)
+    p.status:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 2, 5)
+    p.status:SetWidth(CW - 100)
+    p.check = UI.Button(p, "Check now", 86, 20, function()
+        ns.Recount("silent")
+        ns.Alert("manual")
+    end)
+    p.check:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
+    tip(p.check, "Check now", "Lists in chat what is missing from your bags.")
+
+    -- the picker: every item in the bags, one click adds it
+    local pk = CreateFrame("Frame", nil, p)
+    pk:SetSize(CW, CH - 30)
+    pk:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
+    pk:SetFrameLevel(p:GetFrameLevel() + 20)
+    pk:EnableMouse(true)
+    local pbg = tex(pk, "BACKGROUND", C.bg, 1)
+    pbg:SetAllPoints()
+    border(pk, C.accent)
+    pk.title = text(pk, "GameFontNormal", C.accent)
+    pk.title:SetPoint("TOPLEFT", pk, "TOPLEFT", 8, -8)
+    pk.title:SetText("Click an item to add it")
+    pk.close = UI.Button(pk, "Done", 54, 20, function()
+        UI.TogglePicker(false)
+    end)
+    pk.close:SetPoint("TOPRIGHT", pk, "TOPRIGHT", -6, -5)
+    local COLS, SZ, GAP = 8, 34, 4
+    pk.list = UI.List(pk, CW - 12, CH - 30 - 36, SZ + GAP, function(list)
+        local r = CreateFrame("Frame", nil, list)
+        r:SetSize(COLS * (SZ + GAP), SZ)
+        r.cells = {}
+        for i = 1, COLS do
+            local b = CreateFrame("Button", nil, r)
+            b:SetSize(SZ, SZ)
+            b:SetPoint("LEFT", r, "LEFT", (i - 1) * (SZ + GAP), 0)
+            b.icon = b:CreateTexture(nil, "ARTWORK")
+            b.icon:SetAllPoints()
+            b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            border(b)
+            local hl = tex(b, "HIGHLIGHT", { 1, 1, 1 }, 0.18)
+            hl:SetAllPoints()
+            b.n = text(b, "NumberFontNormal", C.text, "RIGHT")
+            b.n:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
+            b.on = tex(b, "OVERLAY", C.green)
+            b.on:SetSize(8, 8)
+            b.on:SetPoint("TOPRIGHT", b, "TOPRIGHT", -2, -2)
+            b:SetScript("OnClick", function(self)
+                if self.entry then
+                    UI.AddItem(self.entry.id)
+                    UI.RefreshPicker()
+                end
+            end)
+            b:SetScript("OnEnter", function(self)
+                if not self.entry or not GameTooltip then
+                    return
+                end
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                if not pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. ns.N(self.entry.id)) then
+                    GameTooltip:AddLine("Item #" .. ns.N(self.entry.id), 1, 1, 1)
+                end
+                GameTooltip:AddLine(ns.FindItem(self.entry.id) and "On your list" or "Click to add", 0.36, 0.88, 0.47)
+                GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave", function()
+                if GameTooltip then
+                    GameTooltip:Hide()
+                end
+            end)
+            r.cells[i] = b
+        end
+        return r
+    end, function(r, group)
+        for i, b in ipairs(r.cells) do
+            local e = group[i]
+            b.entry = e
+            if e then
+                b.icon:SetTexture(ns.ItemIcon(e.id))
+                b.n:SetText(e.count > 1 and ns.N(e.count) or "")
+                local listed = ns.FindItem(e.id) ~= nil
+                b.icon:SetDesaturated(listed)
+                b.icon:SetAlpha(listed and 0.45 or 1)
+                b.on:SetShown(listed)
+                b:Show()
+            else
+                b:Hide()
+            end
+        end
+    end)
+    pk.list:SetPoint("TOPLEFT", pk, "TOPLEFT", 6, -32)
+    pk.cols = COLS
+    pk:Hide()
+    pk:SetScript("OnShow", function()
+        ns.pickerOpen = true
+    end)
+    pk:SetScript("OnHide", function()
+        ns.pickerOpen = false
+    end)
+    p.picker = pk
+    hint(nil)
+end
+
+function UI.RefreshPicker()
+    local p = pages.bag
+    if not p or not p.picker:IsShown() then
+        return
+    end
+    local groups, cur = {}, nil
+    for _, e in ipairs(ns.BagItems()) do
+        if not cur or #cur >= p.picker.cols then
+            cur = {}
+            groups[#groups + 1] = cur
+        end
+        cur[#cur + 1] = e
+    end
+    p.picker.list:SetData(groups, "Your bags are empty.")
+end
+
+function UI.TogglePicker(want)
+    local p = pages.bag
+    if not p then
+        return
+    end
+    if want == nil then
+        want = not p.picker:IsShown()
+    end
+    p.picker:SetShown(want and true or false)
+    p.pick:SetEdge(want and C.accent or C.line)
+    UI.RefreshPicker()
+end
+
+function UI.RefreshBag()
+    local p = pages.bag
+    if not p or not ns.char then
+        return
+    end
+    p.list:SetData(ns.char.items, "Your bag list is empty.\n\nDrag an item here, click From bags,\nor type its name above.")
+    local total, miss = #ns.char.items, #ns.missing
+    if total == 0 then
+        p.status:SetText("")
+    elseif miss == 0 then
+        p.status:SetTextColor(C.green[1], C.green[2], C.green[3])
+        p.status:SetText("All " .. ns.N(total) .. " packed")
+    else
+        p.status:SetTextColor(C.red[1], C.red[2], C.red[3])
+        p.status:SetText(ns.N(miss) .. " of " .. ns.N(total) .. " missing")
+    end
+    UI.RefreshPicker()
+end
+
+-- --------------------------------------------------------- settings page
+local function build_settings(p)
+    local o = function(k)
+        return function()
+            return ns.db.opts[k]
+        end, function(v)
+            ns.db.opts[k] = v and true or false
+            if k == "bank" then
+                ns.Recount("silent")
+            end
+        end
+    end
+    local master = function()
+        return not ns.db.opts.alerts
+    end
+    local rows = {}
+    local function add(label, desc, key, indent, dim)
+        local g, s = o(key)
+        local c = check(p, CW, label, desc, g, s, indent)
+        c.dimmed = dim
+        rows[#rows + 1] = c
+        return c
+    end
+    local function head(t)
+        local fs = text(p, "GameFontNormal", C.accent)
+        fs:SetText(t)
+        rows[#rows + 1] = fs
+    end
+    head("Alerts")
+    add("Warn me when something is missing", "Turns every automatic alert below on or off.", "alerts", 0)
+    add("When I log in", nil, "onLogin", 18, master)
+    add("When I enter a dungeon or raid", nil, "onInstance", 18, master)
+    add("On a ready check", nil, "onReadyCheck", 18, master)
+    add("When an item runs out or gets low", "Example: you drink your last potion.", "onDrop", 18, master)
+    add("Wait until combat ends", "The \"running low\" alert waits for the end of the fight.", "combatWait", 18, master)
+    add("Play a sound", nil, "sound", 18, master)
+    add("Show it in the middle of the screen", nil, "center", 18, master)
+    add("Write it in chat (with item links)", "With this and the middle-of-screen message both off, chat is used anyway.", "chat", 18, master)
+    head("Counting")
+    add("Count items in my bank too", "Off: only the bags count, the safe choice for \"do I have it with me\".", "bank", 0)
+    head("Floating button")
+    local show = check(p, CW, "Show the floating button", "Hidden: open the notebook with /bnote.", function()
+        return not ns.db.ui.hidden
+    end, function(v)
+        ns.db.ui.hidden = not v
+    end, 0)
+    rows[#rows + 1] = show
+    local lock = check(p, CW, "Lock its position", nil, function()
+        return ns.db.ui.locked
+    end, function(v)
+        ns.db.ui.locked = v and true or false
+    end, 0)
+    rows[#rows + 1] = lock
+
+    local y = 0
+    for _, r in ipairs(rows) do
+        local isHead = not r.isCheck
+        if isHead and y ~= 0 then
+            y = y - 6
+        end
+        r:SetPoint("TOPLEFT", p, "TOPLEFT", 0, y)
+        y = y - (isHead and 18 or 21)
+    end
+    p.checks = {}
+    for _, r in ipairs(rows) do
+        if r.isCheck then
+            p.checks[#p.checks + 1] = r
+        end
+    end
+
+    local sizeLabel = text(p, "GameFontHighlightSmall", C.text)
+    sizeLabel:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 34)
+    sizeLabel:SetText("Button size")
+    p.size = text(p, "GameFontHighlightSmall", C.accent, "CENTER")
+    p.size:SetWidth(44)
+    local minus = UI.Button(p, "-", 20, 18, function()
+        ns.db.ui.scale = math.max(0.6, math.floor(ns.db.ui.scale * 10 - 0.5) / 10)
+        ns.Fire("options")
+    end)
+    minus:SetPoint("LEFT", sizeLabel, "RIGHT", 10, 0)
+    p.size:SetPoint("LEFT", minus, "RIGHT", 2, 0)
+    local plus = UI.Button(p, "+", 20, 18, function()
+        ns.db.ui.scale = math.min(2, math.floor(ns.db.ui.scale * 10 + 1.5) / 10)
+        ns.Fire("options")
+    end)
+    plus:SetPoint("LEFT", p.size, "RIGHT", 2, 0)
+    local reset = UI.Button(p, "Reset positions", 110, 20, function()
+        ns.db.ui.button, ns.db.ui.window = nil, nil
+        ns.Fire("options")
+    end)
+    reset:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 32)
+    local ver = text(p, "GameFontDisableSmall", C.muted)
+    ver:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 4)
+    ver:SetWidth(CW)
+    ver:SetText("Bag Notebook " .. (UI.Version() or "") .. "   /bnote for commands")
+end
+
+function UI.RefreshSettings()
+    local p = pages.settings
+    if not p then
+        return
+    end
+    for _, c in ipairs(p.checks) do
+        c:Update()
+    end
+    p.size:SetText(ns.N(ns.db.ui.scale * 100 + 0.5) .. "%")
+end
+
+function UI.Version()
+    local f = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    if type(f) == "function" then
+        local ok, v = pcall(f, ns.ADDON, "Version")
+        if ok and type(v) == "string" then
+            return v
+        end
+    end
+    return nil
+end
+
+-- ------------------------------------------------------------- window
+local function refresh_tabs()
+    local miss = #ns.missing
+    tabs.bag.label:SetText(miss > 0 and ("Bag list  |cffff6060(" .. ns.N(miss) .. ")|r") or "Bag list")
+    local active = (view == "bag") and "bag" or ((view == "settings") and "" or "notes")
+    for key, t in pairs(tabs) do
+        local on = key == active
+        t.line:SetShown(on)
+        local c = on and C.text or C.muted
+        t.label:SetTextColor(c[1], c[2], c[3])
+    end
+    if win.gear then
+        win.gear.icon:SetDesaturated(view ~= "settings")
+        win.gear.icon:SetAlpha(view == "settings" and 1 or 0.7)
+    end
+end
+
+show = function(v)
+    if v ~= "editor" and view == "editor" then
+        finish_edit()
+    end
+    if v ~= "bag" then
+        UI.TogglePicker(false)
+    end
+    view = v
+    for key, p in pairs(pages) do
+        p:SetShown(key == v)
+    end
+    if v == "notes" or v == "bag" then
+        ns.db.ui.tab = v
+    end
+    if v == "notes" then
+        UI.RefreshNotes()
+    elseif v == "bag" then
+        ns.Recount("silent")
+        UI.RefreshBag()
+    elseif v == "settings" then
+        UI.RefreshSettings()
+    end
+    refresh_tabs()
+end
+
+local function build_window()
+    win = CreateFrame("Frame", "BagNotebookFrame", UIParent)
+    win:SetSize(W, H)
+    win:SetFrameStrata("HIGH")
+    win:SetToplevel(true)
+    win:EnableMouse(true)
+    win:Hide()
+    local bg = tex(win, "BACKGROUND", C.bg)
+    bg:SetAllPoints()
+    border(win)
+
+    local head = CreateFrame("Frame", nil, win)
+    head:SetSize(W, 30)
+    head:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
+    local hbg = tex(head, "BACKGROUND", C.head)
+    hbg:SetAllPoints()
+    local icon = head:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(BOOK_ICON)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetSize(18, 18)
+    icon:SetPoint("LEFT", head, "LEFT", 8, 0)
+    local title = text(head, "GameFontNormal", C.accent)
+    title:SetPoint("LEFT", icon, "RIGHT", 7, 0)
+    title:SetText("Bag Notebook")
+    make_movable(win, head, "window", nil, 0, 40)
+
+    local close = UI.Button(head, "X", 22, 20, function()
+        UI.Close()
+    end)
+    close:SetPoint("RIGHT", head, "RIGHT", -5, 0)
+    local gear = CreateFrame("Button", nil, head)
+    gear:SetSize(20, 20)
+    gear:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    gear.icon = gear:CreateTexture(nil, "ARTWORK")
+    gear.icon:SetAllPoints()
+    gear.icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    gear.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local ghl = tex(gear, "HIGHLIGHT", { 1, 1, 1 }, 0.15)
+    ghl:SetAllPoints()
+    gear:SetScript("OnClick", function()
+        if view == "settings" then
+            show(ns.db.ui.tab)
+        else
+            show("settings")
+        end
+    end)
+    tip(gear, "Settings")
+    win.gear = gear
+
+    local tw = W / 2
+    for i, key in ipairs({ "notes", "bag" }) do
+        local t = CreateFrame("Button", nil, win)
+        t:SetSize(tw, 26)
+        t:SetPoint("TOPLEFT", win, "TOPLEFT", (i - 1) * tw, -30)
+        local hl = tex(t, "HIGHLIGHT", C.accent, 0.06)
+        hl:SetAllPoints()
+        t.label = text(t, "GameFontNormal", C.text, "CENTER")
+        t.label:SetPoint("CENTER", t, "CENTER", 0, 1)
+        t.label:SetText(key == "notes" and "Notes" or "Bag list")
+        t.line = tex(t, "ARTWORK", C.accent)
+        t.line:SetHeight(2)
+        t.line:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 14, 0)
+        t.line:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -14, 0)
+        t:SetScript("OnClick", function()
+            show(key)
+        end)
+        drop_target(t)
+        tabs[key] = t
+    end
+    local sep = tex(win, "BORDER", C.line)
+    sep:SetHeight(1)
+    sep:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -56)
+    sep:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, -56)
+
+    for _, key in ipairs({ "notes", "editor", "bag", "settings" }) do
+        local p = CreateFrame("Frame", nil, win)
+        p:SetSize(CW, CH)
+        p:SetPoint("TOPLEFT", win, "TOPLEFT", 8, -62)
+        p:Hide()
+        pages[key] = p
+    end
+    build_notes(pages.notes)
+    build_editor(pages.editor)
+    build_bag(pages.bag)
+    build_settings(pages.settings)
+
+    win:SetScript("OnShow", function()
+        ns.Safe("show", function()
+            local v = view
+            if v ~= "editor" and v ~= "settings" then
+                v = ns.db.ui.tab
+            end
+            if v == "editor" and not editing then
+                v = "notes"
+            end
+            show(v)
+        end)
+    end)
+    win:SetScript("OnHide", function()
+        ns.Safe("hide", function()
+            if view == "editor" then
+                finish_edit()
+                view = "notes"
+            end
+            UI.TogglePicker(false)
+            pages.notes.search:ClearFocus()
+            pages.bag.add:ClearFocus()
+        end)
+    end)
+    if UISpecialFrames then
+        table.insert(UISpecialFrames, "BagNotebookFrame")
+    end
+    apply_pos(win, "window", 0, 40)
+end
+
+-- ------------------------------------------------------ floating button
+local function button_tooltip(owner, anchor)
+    if not GameTooltip then
+        return
+    end
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_LEFT")
+    GameTooltip:AddLine("Bag Notebook", C.accent[1], C.accent[2], C.accent[3])
+    local items = ns.char and ns.char.items or {}
+    local m = ns.missing
+    if #items == 0 then
+        GameTooltip:AddLine("Your bag list is empty.", 0.7, 0.7, 0.7)
+    elseif #m == 0 then
+        GameTooltip:AddLine("Everything is packed.", C.green[1], C.green[2], C.green[3])
+    else
+        GameTooltip:AddLine(ns.N(#m) .. " missing:", C.red[1], C.red[2], C.red[3])
+        for i = 1, math.min(8, #m) do
+            local it = m[i]
+            GameTooltip:AddDoubleLine(ns.ItemName(it), ns.N(ns.counts[it.id] or 0) .. " / " .. ns.N(it.need), 1, 1, 1, C.red[1], C.red[2], C.red[3])
+        end
+        if #m > 8 then
+            GameTooltip:AddLine("...and " .. ns.N(#m - 8) .. " more", 0.7, 0.7, 0.7)
+        end
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Click: open    Right-click: settings", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine(ns.db.ui.locked and "Position locked" or "Drag: move", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Drop an item here to add it to the list", 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+end
+UI.ButtonTooltip = button_tooltip
+
+local function build_button()
+    btn = CreateFrame("Button", "BagNotebookButton", UIParent)
+    btn:SetSize(31, 31)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetFrameLevel(10)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    pcall(btn.SetHighlightTexture, btn, "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    -- the round tracking border has its hole at (17, -15) from the top-left
+    -- corner: the disc and the icon sit in that hole
+    local disc = btn:CreateTexture(nil, "BACKGROUND")
+    disc:SetSize(20, 20)
+    disc:SetPoint("CENTER", btn, "TOPLEFT", 17, -15)
+    disc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    btn.icon = btn:CreateTexture(nil, "ARTWORK")
+    btn.icon:SetSize(19, 19)
+    btn.icon:SetPoint("CENTER", btn, "TOPLEFT", 17, -15)
+    btn.icon:SetTexture(BOOK_ICON)
+    if not (btn.icon.SetMask and pcall(btn.icon.SetMask, btn.icon, "Interface\\CharacterFrame\\TempPortraitAlphaMask")) then
+        btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    local ring = btn:CreateTexture(nil, "OVERLAY")
+    ring:SetSize(53, 53)
+    ring:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+    ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    local badge = CreateFrame("Frame", nil, btn)
+    badge:SetSize(15, 15)
+    badge:SetPoint("CENTER", btn, "TOPLEFT", 27, -4)
+    badge:SetFrameLevel(btn:GetFrameLevel() + 3)
+    badge.dot = tex(badge, "BACKGROUND", { 0.85, 0.12, 0.12 }, 1)
+    badge.dot:SetAllPoints()
+    if badge.dot.SetMask then
+        pcall(badge.dot.SetMask, badge.dot, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    end
+    badge.n = text(badge, "GameFontHighlightSmall", { 1, 1, 1 }, "CENTER")
+    badge.n:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    badge:Hide()
+    btn.badge = badge
+
+    make_movable(btn, btn, "button", function()
+        return not ns.db.ui.locked
+    end, 0, -160)
+    btn:SetScript("OnClick", function(self, button)
+        if take_cursor() then
+            return
+        end
+        if self.draggedAt and GetTime() - self.draggedAt < 0.2 then
+            return
+        end
+        if button == "RightButton" then
+            if win:IsShown() and view == "settings" then
+                UI.Close()
+            else
+                UI.Open("settings")
+            end
+        else
+            UI.Toggle()
+        end
+    end)
+    btn:SetScript("OnReceiveDrag", take_cursor)
+    btn:SetScript("OnEnter", function(self)
+        button_tooltip(self)
+    end)
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    btn:SetScript("OnUpdate", function(self)
+        local untilT = self.pulseUntil
+        if not untilT then
+            return
+        end
+        local now = GetTime()
+        if now >= untilT then
+            self.pulseUntil = nil
+            self.icon:SetAlpha(1)
+            self.badge:SetAlpha(1)
+            return
+        end
+        local s = math.abs(math.sin((untilT - now) * 5))
+        self.icon:SetAlpha(0.5 + 0.5 * s)
+        self.badge:SetAlpha(0.55 + 0.45 * s)
+    end)
+end
+
+local function apply_button()
+    if not btn then
+        return
+    end
+    btn:SetScale(ns.db.ui.scale)
+    apply_pos(btn, "button", 0, -160)
+    btn:SetShown(not ns.db.ui.hidden)
+end
+
+local function refresh_badge()
+    if not btn then
+        return
+    end
+    local miss = #ns.missing
+    btn.badge:SetShown(miss > 0)
+    btn.badge.n:SetText(miss > 9 and "9+" or ns.N(miss))
+    if GameTooltip and GameTooltip:IsShown() and GameTooltip:GetOwner() == btn then
+        button_tooltip(btn)
+    end
+end
+
+-- -------------------------------------------------------------- public
+function UI.Open(v)
+    if not win then
+        return
+    end
+    if v == "notes" or v == "bag" then
+        ns.db.ui.tab = v
+    end
+    if not win:IsShown() then
+        if v == "settings" then
+            view = "settings"
+        elseif v then
+            view = v
+        end
+        win:Show()
+    elseif v then
+        show(v)
+    end
+end
+
+function UI.Close()
+    if win then
+        win:Hide()
+    end
+end
+
+function UI.Toggle()
+    if not win then
+        return
+    end
+    if win:IsShown() then
+        UI.Close()
+    else
+        UI.Open()
+    end
+end
+
+function UI.IsOpen()
+    return win and win:IsShown() or false
+end
+
+UI.Frames = function()
+    return win, btn, pages, tabs
+end
+
+-- shift-click on an item link: into the note being written, or onto the
+-- bag list while that tab is open. Chat keeps the link when it is open.
+local lastLink, lastAt = nil, 0
+local function on_insert_link(link)
+    if type(link) ~= "string" or not win or not win:IsShown() then
+        return
+    end
+    if ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() then
+        return
+    end
+    local now = GetTime()
+    if link == lastLink and now - lastAt < 0.1 then
+        return
+    end
+    lastLink, lastAt = link, now
+    local consumed = false
+    if view == "editor" and pages.editor.body:HasFocus() then
+        pages.editor.body:Insert(link)
+        consumed = true
+    elseif view == "bag" then
+        local id = ns.LinkID(link)
+        if id then
+            UI.AddItem(id)
+            consumed = true
+        end
+    end
+    -- shift-click on a stack also opens the split box: not wanted here
+    if consumed then
+        ns.After(0, function()
+            if StackSplitFrame and StackSplitFrame.IsShown and StackSplitFrame:IsShown() then
+                pcall(StackSplitFrame.Hide, StackSplitFrame)
+            end
+        end)
+    end
+end
+
+local function hook_links()
+    if type(ChatEdit_InsertLink) == "function" then
+        hooksecurefunc("ChatEdit_InsertLink", function(link)
+            ns.Safe("link", on_insert_link, link)
+        end)
+    end
+    if type(ChatFrameUtil) == "table" and type(ChatFrameUtil.InsertLink) == "function" then
+        hooksecurefunc(ChatFrameUtil, "InsertLink", function(link)
+            ns.Safe("link", on_insert_link, link)
+        end)
+    end
+end
+
+local function popups()
+    if type(StaticPopupDialogs) ~= "table" then
+        return
+    end
+    StaticPopupDialogs["BAGNOTEBOOK_DELETE_NOTE"] = {
+        text = "Delete the note \"%s\"?\nThis can not be undone.",
+        button1 = YES or "Yes",
+        button2 = NO or "No",
+        OnAccept = function(self, data)
+            ns.Safe("delete", function()
+                local id = data or (self and self.data)
+                ns.DeleteNote(id)
+                if editing and editing.id == id then
+                    editing = nil
+                    show("notes")
+                elseif view == "notes" then
+                    UI.RefreshNotes()
+                end
+            end)
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
+end
+
+ns.On("login", function()
+    build_window()
+    build_button()
+    popups()
+    ns.Safe("hooks", hook_links)
+    apply_button()
+    refresh_badge()
+end)
+
+ns.On("counts", function()
+    refresh_badge()
+    if win and win:IsShown() then
+        refresh_tabs()
+        if view == "bag" then
+            UI.RefreshBag()
+        end
+    end
+end)
+
+ns.On("items", function()
+    if win and win:IsShown() and view == "bag" then
+        UI.RefreshBag()
+    end
+end)
+
+ns.On("iteminfo", function()
+    if win and win:IsShown() and view == "bag" then
+        UI.RefreshBag()
+    end
+    refresh_badge()
+end)
+
+ns.On("notes", function()
+    if win and win:IsShown() and view == "notes" then
+        UI.RefreshNotes()
+    end
+end)
+
+ns.On("options", function()
+    apply_button()
+    if win then
+        apply_pos(win, "window", 0, 40)
+        if win:IsShown() and view == "settings" then
+            UI.RefreshSettings()
+        end
+    end
+end)
+
+ns.On("alert", function()
+    if btn and btn:IsShown() then
+        btn.pulseUntil = GetTime() + 6
+    end
+end)
+
+ns.On("logout", function()
+    if view == "editor" then
+        finish_edit()
+    end
+end)
+
+-- the screen size changed: put the saved positions back on it
+local resize = CreateFrame("Frame")
+for _, e in ipairs({ "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+    pcall(resize.RegisterEvent, resize, e)
+end
+resize:SetScript("OnEvent", function()
+    if ns.db and btn then
+        ns.Safe("resize", function()
+            apply_button()
+            apply_pos(win, "window", 0, 40)
+        end)
+    end
+end)
+
+-- Addon Compartment (the game's addon menu), when the client has it
+function BagNotebook_OnCompartmentClick(_, button)
+    ns.Safe("compartment", function()
+        if button == "RightButton" then
+            UI.Open("settings")
+        else
+            UI.Toggle()
+        end
+    end)
+end
+
+function BagNotebook_OnCompartmentEnter(_, frame)
+    ns.Safe("compartment", function()
+        if ns.char then
+            button_tooltip(frame or UIParent, "ANCHOR_LEFT")
+        end
+    end)
+end
+
+function BagNotebook_OnCompartmentLeave()
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
+end
