@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+- Floating button: the ring turns red with a soft glow while something is missing.
+- Hover the button (no click): a panel lists what is missing, have / need, and the next reminder.
+- Notes: timer (in N minutes, presets 5m/15m/30m/1h) or reminder at a time (24 h, your clock).
+  Countdown in the note list and the editor; when due: popup (Open note / +5 min / Dismiss),
+  middle-of-screen message, chat and a sound. Fires after login if it fell due while you were
+  offline (marked "missed"). `/bnote reminders` lists them.
+
 ## 1.0.0
 - First version: floating button, Notes tab, Bag list tab, From bags picker, alerts
   (login, dungeon/raid, ready check, running low, wait for combat), settings, `/bnote`.

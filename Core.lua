@@ -18,6 +18,7 @@ ns.MAX_BODY = 10000 -- letters the note editor accepts
 ns.MAX_BODY_BYTES = 60000 -- what is kept from old or hand-edited saved data
 ns.MAX_ITEMS = 100
 ns.MAX_NEED = 9999
+ns.MAX_TIMER_MIN = 10080 -- a timer can run up to 7 days
 local DB_VERSION = 1
 
 local OPTS = {
@@ -149,6 +150,15 @@ local function valid_id(v)
     return v
 end
 ns.ValidID = valid_id
+
+-- a unix time (seconds) or nil
+local function valid_time(v)
+    v = tonumber(v)
+    if not v or v ~= v or v <= 0 or v > 4000000000 then
+        return nil
+    end
+    return math.floor(v)
+end
 
 local function pos(p)
     if type(p) ~= "table" then
@@ -307,7 +317,11 @@ function ns.InitDB()
                 body = ns.Cut(type(n.body) == "string" and n.body or "", ns.MAX_BODY_BYTES),
                 created = num(n.created, 0, 0),
                 updated = num(n.updated, 0, 0),
+                remindAt = valid_time(n.remindAt),
             }
+            if note.remindAt then
+                note.remindKind = (n.remindKind == "clock") and "clock" or "timer"
+            end
             if note.created == 0 then
                 note.created = note.updated
             end
@@ -424,8 +438,9 @@ function ns.DeleteNote(id)
     return false
 end
 
+-- a note with a reminder is kept even without text
 function ns.NoteIsEmpty(n)
-    return ns.Trim(n.title) == "" and ns.Trim(n.body) == ""
+    return ns.Trim(n.title) == "" and ns.Trim(n.body) == "" and not n.remindAt
 end
 
 function ns.NoteTitle(n)
@@ -472,6 +487,168 @@ function ns.NotesSorted(filter)
         return a.id > b.id
     end)
     return out
+end
+
+-- ----------------------------------------------------------------- reminders
+-- one reminder per note: note.remindAt (unix time), note.remindKind
+-- ("timer" = in N minutes, "clock" = at HH:MM). It fires once, also when the
+-- time passed while you were offline (then it says "missed").
+function ns.SetReminder(id, at, kind)
+    local n = ns.GetNote(id)
+    if not n then
+        return false, "That note is gone."
+    end
+    at = valid_time(at)
+    if not at then
+        return false, "That is not a valid time."
+    end
+    if at <= time() then
+        return false, "That time has already passed."
+    end
+    n.remindAt = at
+    n.remindKind = (kind == "clock") and "clock" or "timer"
+    ns.Fire("reminders")
+    return true
+end
+
+function ns.StartTimer(id, minutes)
+    local m = tonumber(minutes)
+    if not m or m ~= m then
+        return false, "Type the minutes, for example 15."
+    end
+    m = math.floor(m)
+    if m < 1 or m > ns.MAX_TIMER_MIN then
+        return false, "Minutes must be 1 to " .. ns.MAX_TIMER_MIN .. " (7 days)."
+    end
+    return ns.SetReminder(id, time() + m * 60, "timer")
+end
+
+-- "21:30", "21.30", "9:05", "2130", "930", "21" -> hour, minute (24 h)
+function ns.ParseClock(text)
+    local s = ns.Trim(text)
+    local h, m = string.match(s, "^(%d%d?)[:%.](%d%d)$")
+    if not h then
+        local d = string.match(s, "^(%d+)$")
+        if d and (#d == 1 or #d == 2) then
+            h, m = d, "0"
+        elseif d and #d == 3 then
+            h, m = string.sub(d, 1, 1), string.sub(d, 2, 3)
+        elseif d and #d == 4 then
+            h, m = string.sub(d, 1, 2), string.sub(d, 3, 4)
+        end
+    end
+    h, m = tonumber(h), tonumber(m)
+    if not h or not m or h > 23 or m > 59 then
+        return nil, "Use 24-hour time, for example 21:30."
+    end
+    return h, m
+end
+
+-- the next moment the local clock shows h:m (today, or tomorrow if it passed)
+function ns.NextClock(h, m, now)
+    now = now or time()
+    local d = date("*t", now)
+    local at = now - (d.hour * 3600 + d.min * 60 + d.sec) + h * 3600 + m * 60
+    if at <= now then
+        at = at + 86400
+    end
+    return at
+end
+
+function ns.SetClock(id, text)
+    local h, m = ns.ParseClock(text)
+    if not h then
+        return false, m
+    end
+    return ns.SetReminder(id, ns.NextClock(h, m), "clock")
+end
+
+function ns.ClearReminder(id)
+    local n = ns.GetNote(id)
+    if n and n.remindAt then
+        n.remindAt, n.remindKind = nil, nil
+        ns.Fire("reminders")
+        return true
+    end
+    return false
+end
+
+-- 45s / 12m / 12m 05s (long) / 3h 05m / 2d 4h
+function ns.FormatLeft(sec, long)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    if sec < 60 then
+        return ns.N(sec) .. "s"
+    end
+    local m = math.floor(sec / 60)
+    if m < 60 then
+        if long then
+            return ns.N(m) .. "m " .. string.format("%02d", sec % 60) .. "s"
+        end
+        return ns.N(m) .. "m"
+    end
+    local h = math.floor(m / 60)
+    if h < 24 then
+        return ns.N(h) .. "h " .. string.format("%02d", m % 60) .. "m"
+    end
+    return ns.N(math.floor(h / 24)) .. "d " .. ns.N(h % 24) .. "h"
+end
+
+function ns.NextReminder()
+    if not ns.db then
+        return nil
+    end
+    local best
+    for _, n in ipairs(ns.db.notes) do
+        if n.remindAt and (not best or n.remindAt < best.remindAt) then
+            best = n
+        end
+    end
+    return best
+end
+
+local remindReady = false -- after the login wait, like the bag alerts
+local function remind_alert(n, missed)
+    local t = ns.NoteTitle(n)
+    ns.CenterMessage("Reminder: " .. t)
+    ns.Print("|cffffc840reminder" .. (missed and " (missed while you were away)" or "") .. ":|r " .. t)
+    if type(PlaySound) == "function" then
+        local id = (SOUNDKIT and SOUNDKIT.READY_CHECK) or 8960
+        if not pcall(PlaySound, id, "Master") then
+            pcall(PlaySound, id)
+        end
+    end
+end
+
+function ns.CheckReminders()
+    if not ns.db or not remindReady then
+        return 0
+    end
+    local now = time()
+    local due = {}
+    for _, n in ipairs(ns.db.notes) do
+        if n.remindAt and n.remindAt <= now then
+            due[#due + 1] = n
+        end
+    end
+    table.sort(due, function(a, b)
+        return a.remindAt < b.remindAt
+    end)
+    for _, n in ipairs(due) do
+        local missed = now - n.remindAt > 120
+        n.remindAt, n.remindKind = nil, nil
+        ns.Safe("remind", remind_alert, n, missed)
+        ns.Fire("reminder", n, missed)
+    end
+    if #due > 0 then
+        ns.Fire("reminders")
+    end
+    return #due
+end
+
+local function tick()
+    ns.Safe("reminders", ns.CheckReminders)
+    ns.Fire("tick")
+    ns.After(1, tick)
 end
 
 -- --------------------------------------------------------------------- items
@@ -936,6 +1113,7 @@ ns.OnEvent("PLAYER_LOGIN", function()
     end
     ns.Recount("silent")
     ns.Fire("login")
+    ns.After(1, tick)
 end)
 
 local firstWorld = true
@@ -954,6 +1132,10 @@ ns.OnEvent("PLAYER_ENTERING_WORLD", function(isLogin, isReload)
             return
         end
         alertReady = true
+        if fresh then
+            remindReady = true
+            ns.CheckReminders()
+        end
         local missing = ns.Recount("silent")
         if not fresh then
             ns.CheckInstance()
@@ -1070,6 +1252,7 @@ local HELP = {
     "|cffffffff/bnote button|r  show or hide the floating button",
     "|cffffffff/bnote lock|r, |cffffffff/bnote unlock|r  lock the floating button",
     "|cffffffff/bnote reset|r  put the button and the window back in the middle",
+    "|cffffffff/bnote reminders|r  list the reminders that are set",
 }
 
 function ns.Slash(msg)
@@ -1107,6 +1290,22 @@ function ns.Slash(msg)
         ns.db.ui.hidden = false
         ns.Fire("options")
         ns.Print("button and window are back in the middle of the screen.")
+    elseif cmd == "reminders" or cmd == "timers" then
+        local list = {}
+        for _, n in ipairs(ns.db.notes) do
+            if n.remindAt then
+                list[#list + 1] = n
+            end
+        end
+        table.sort(list, function(a, b)
+            return a.remindAt < b.remindAt
+        end)
+        if #list == 0 then
+            ns.Print("no reminders set. Open a note and click Remind.")
+        end
+        for _, n in ipairs(list) do
+            ns.Print(ns.NoteTitle(n) .. "  |cffffc840in " .. ns.FormatLeft(n.remindAt - time()) .. " (" .. date("%H:%M", n.remindAt) .. ")|r")
+        end
     elseif cmd == "errors" then
         if #ns.errors == 0 then
             ns.Print("no errors.")
