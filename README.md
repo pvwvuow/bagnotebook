@@ -1,2 +1,42 @@
-# bagnotebook
-Bag Notebook: WoW addon with notes and a packing list for your bags
+# Bag Notebook
+
+A small, light WoW addon: a floating button opens a window with two tabs.
+
+- **Notes**: as many notes as you like (up to 500). Saved on every key, searchable,
+  shift-click an item link to put it in a note. An empty new note is not kept.
+- **Bag list**: the items you always want with you, each with how many you need
+  (`have / need`, red when short). Add items by dragging them from your bags (onto the
+  list or onto the floating button), with **From bags** (click what you carry), by
+  shift-clicking a link while the tab is open, or by typing a name or item ID.
+
+## Alerts
+
+When something on the list is missing (you have fewer than you need), it warns you:
+on login, entering a dungeon or raid, on a ready check, and when an item runs out or
+gets low (for example your last potion). During combat that last one waits until the
+fight ends. Each alert can use the middle of the screen, chat (with item links) and a
+sound. The button shows a red badge with the number of missing items. Every alert has
+its own switch under the gear (Settings).
+
+Only the bags count, unless you turn on **Count items in my bank too**. The list is
+per character, notes are shared by all characters on the account.
+
+## Button and commands
+
+Click: open / close. Right-click: settings. Drag: move (lock it in Settings).
+The game's addon menu works too, if your client has it.
+
+`/bnote` open or close, `/bnote notes`, `/bnote bag`, `/bnote check`,
+`/bnote button` (show/hide the button), `/bnote lock`, `/bnote unlock`,
+`/bnote reset` (button and window back in the middle), `/bnote errors`.
+
+## Files
+
+`BagNotebook.toc`, `Core.lua` (data, counting, alerts, commands), `UI.lua` (button,
+window). Saved data: `WTF/Account/<account>/SavedVariables/BagNotebook.lua`
+(`BagNotebookDB`). Broken or hand-edited saved data is repaired on load.
+
+## Tests
+
+`lua5.1 tests/run.lua` runs every feature on a fake client (`tests/mock.lua`), once
+with the current API and, with `LEGACY=true` set first, with the older one.
