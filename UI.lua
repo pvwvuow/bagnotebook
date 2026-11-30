@@ -513,7 +513,13 @@ local function build_notes(p)
         return r
     end, function(r, n)
         r.title:SetText(ns.NoteTitle(n))
-        r.date:SetText((n.updated or 0) > 0 and date("%d %b %H:%M", n.updated) or "")
+        if n.remindAt then
+            r.date:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+            r.date:SetText("in " .. ns.FormatLeft(n.remindAt - time()))
+        else
+            r.date:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+            r.date:SetText((n.updated or 0) > 0 and date("%d %b %H:%M", n.updated) or "")
+        end
         local pv = ns.NotePreview(n)
         r.sub:SetText(pv ~= "" and pv or " ")
     end)
@@ -536,6 +542,7 @@ function UI.RefreshNotes()
     p.list:SetData(data, empty)
 end
 
+local remMsgToken = 0
 local function build_editor(p)
     p.back = UI.Button(p, "< Notes", 62, 22, function()
         show("notes")
@@ -560,7 +567,12 @@ local function build_editor(p)
         end
     end)
     p.del:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
-    p.title = UI.Edit(p, CW - 62 - 58 - 12, 22, "Title (optional)", ns.MAX_TITLE)
+    p.rem = UI.Button(p, "Remind", 56, 22, function()
+        UI.ToggleRemind()
+    end)
+    p.rem:SetPoint("RIGHT", p.del, "LEFT", -6, 0)
+    tip(p.rem, "Timer / reminder", "Get reminded about this note in some minutes or at a time.")
+    p.title = UI.Edit(p, CW - 62 - 58 - 56 - 18, 22, "Title (optional)", ns.MAX_TITLE)
     p.title:SetPoint("TOPLEFT", p.back, "TOPRIGHT", 6, 0)
     p.title:HookScript("OnTextChanged", function(self, user)
         if user and editing then
@@ -671,8 +683,164 @@ local function build_editor(p)
 
     p.saved = text(p, "GameFontDisableSmall", C.muted)
     p.saved:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 2, 3)
+    p.saved:SetWidth(96)
     p.count = text(p, "GameFontDisableSmall", C.muted, "RIGHT")
     p.count:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -2, 3)
+    p.remText = text(p, "GameFontHighlightSmall", C.accent, "CENTER")
+    p.remText:SetPoint("BOTTOM", p, "BOTTOM", 0, 3)
+    p.remText:SetWidth(150)
+
+    -- the reminder panel (over the top of the page)
+    local pr = CreateFrame("Frame", nil, p)
+    pr:SetSize(CW, 118)
+    pr:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -28)
+    pr:SetFrameLevel(p:GetFrameLevel() + 20)
+    pr:EnableMouse(true)
+    local prbg = tex(pr, "BACKGROUND", C.head, 1)
+    prbg:SetAllPoints()
+    border(pr, C.accent)
+    pr.head = text(pr, "GameFontNormal", C.accent)
+    pr.head:SetPoint("TOPLEFT", pr, "TOPLEFT", 8, -8)
+    pr.head:SetText("Remind me about this note")
+    pr.done = UI.Button(pr, "Done", 50, 20, function()
+        UI.ToggleRemind(false)
+    end)
+    pr.done:SetPoint("TOPRIGHT", pr, "TOPRIGHT", -6, -5)
+    local function lbl(t, x, y)
+        local fs = text(pr, "GameFontHighlightSmall", C.text)
+        fs:SetPoint("TOPLEFT", pr, "TOPLEFT", x, y)
+        fs:SetText(t)
+        return fs
+    end
+    lbl("In", 8, -38)
+    pr.mins = UI.Edit(pr, 40, 20, "min", 5)
+    pr.mins:SetPoint("TOPLEFT", pr, "TOPLEFT", 26, -33)
+    if pr.mins.SetNumeric then
+        pcall(pr.mins.SetNumeric, pr.mins, true)
+    end
+    lbl("min", 70, -38)
+    local function result(ok, err)
+        if ok then
+            pr.msg = nil
+            remMsgToken = remMsgToken + 1
+            pr.mins:ClearFocus()
+            pr.clock:ClearFocus()
+            UI.RefreshReminder()
+        else
+            UI.RemindMessage(err)
+        end
+    end
+    local function start(m)
+        if editing then
+            result(ns.StartTimer(editing.id, m))
+        end
+    end
+    pr.start = UI.Button(pr, "Start", 44, 20, function()
+        start(pr.mins:GetText())
+    end)
+    pr.start:SetPoint("TOPLEFT", pr, "TOPLEFT", 96, -33)
+    pr.mins:SetScript("OnEnterPressed", function()
+        start(pr.mins:GetText())
+    end)
+    local x = 146
+    for _, pre in ipairs({ { "5m", 5 }, { "15m", 15 }, { "30m", 30 }, { "1h", 60 } }) do
+        local b = UI.Button(pr, pre[1], 40, 20, function()
+            start(pre[2])
+        end)
+        b:SetPoint("TOPLEFT", pr, "TOPLEFT", x, -33)
+        x = x + 43
+    end
+    lbl("At", 8, -64)
+    pr.clock = UI.Edit(pr, 52, 20, "21:30", 5)
+    pr.clock:SetPoint("TOPLEFT", pr, "TOPLEFT", 26, -59)
+    local function at()
+        if editing then
+            result(ns.SetClock(editing.id, pr.clock:GetText()))
+        end
+    end
+    pr.set = UI.Button(pr, "Set", 40, 20, at)
+    pr.set:SetPoint("TOPLEFT", pr, "TOPLEFT", 82, -59)
+    pr.clock:SetScript("OnEnterPressed", at)
+    local h = lbl("24-hour time, your computer's clock", 128, -64)
+    h:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+    pr.status = text(pr, "GameFontHighlightSmall", C.muted)
+    pr.status:SetPoint("BOTTOMLEFT", pr, "BOTTOMLEFT", 8, 10)
+    pr.status:SetWidth(CW - 90)
+    pr.clear = UI.Button(pr, "Clear", 56, 20, function()
+        if editing then
+            ns.ClearReminder(editing.id)
+            UI.RefreshReminder()
+        end
+    end)
+    pr.clear:SetPoint("BOTTOMRIGHT", pr, "BOTTOMRIGHT", -6, 6)
+    pr:Hide()
+    p.remPanel = pr
+end
+
+function UI.RemindMessage(msg)
+    local p = pages.editor
+    if not p then
+        return
+    end
+    remMsgToken = remMsgToken + 1
+    local t = remMsgToken
+    p.remPanel.msg = msg
+    UI.RefreshReminder()
+    ns.After(4, function()
+        if t == remMsgToken then
+            p.remPanel.msg = nil
+            UI.RefreshReminder()
+        end
+    end)
+end
+
+function UI.RefreshReminder()
+    local p = pages.editor
+    if not p then
+        return
+    end
+    local n = editing
+    local at = n and n.remindAt
+    if at then
+        local left = ns.FormatLeft(at - time(), true)
+        p.remText:SetText("Reminder in " .. left)
+        p.rem:SetEdge(C.accent)
+    else
+        p.remText:SetText("")
+        p.rem:SetEdge(C.line)
+    end
+    local pr = p.remPanel
+    if pr:IsShown() then
+        if pr.msg then
+            pr.status:SetTextColor(C.red[1], C.red[2], C.red[3])
+            pr.status:SetText(pr.msg)
+        elseif at then
+            pr.status:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+            pr.status:SetText("Reminds you in " .. ns.FormatLeft(at - time(), true) .. "  (at " .. date("%H:%M", at) .. ")")
+        else
+            pr.status:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+            pr.status:SetText("No reminder set.")
+        end
+        pr.clear:SetEnabled(at ~= nil)
+    end
+end
+
+function UI.ToggleRemind(want)
+    local p = pages.editor
+    if not p then
+        return
+    end
+    local pr = p.remPanel
+    if want == nil then
+        want = not pr:IsShown()
+    end
+    if not want then
+        pr.mins:ClearFocus()
+        pr.clock:ClearFocus()
+    end
+    pr.msg = nil
+    pr:SetShown(want and true or false)
+    UI.RefreshReminder()
 end
 
 open_note = function(id, focusBody)
@@ -696,6 +864,7 @@ open_note = function(id, focusBody)
     p.sf:SetVerticalScroll(0)
     p.sf:UpdateScrollChildRect()
     p.UpdateBar()
+    UI.ToggleRemind(false)
     if focusBody or ns.Trim(n.body) == "" then
         p.body:SetFocus()
     end
@@ -709,6 +878,9 @@ finish_edit = function()
     if p then
         p.title:ClearFocus()
         p.body:ClearFocus()
+        if p.remPanel:IsShown() then
+            UI.ToggleRemind(false)
+        end
     end
     if editing then
         local n = editing
@@ -1268,35 +1440,146 @@ local function build_window()
 end
 
 -- ------------------------------------------------------ floating button
-local function button_tooltip(owner, anchor)
-    if not GameTooltip then
+-- the hover panel: what is missing (and the next reminder), no click needed
+local peek
+local PW = 260
+local function build_peek()
+    peek = CreateFrame("Frame", "BagNotebookPeek", UIParent)
+    peek:SetSize(PW, 60)
+    peek:SetFrameStrata("TOOLTIP")
+    peek:SetClampedToScreen(true)
+    peek:Hide()
+    local bg = tex(peek, "BACKGROUND", C.bg, 0.97)
+    bg:SetAllPoints()
+    border(peek)
+    peek.bar = tex(peek, "ARTWORK", C.red)
+    peek.bar:SetPoint("TOPLEFT", peek, "TOPLEFT", 1, -1)
+    peek.bar:SetPoint("TOPRIGHT", peek, "TOPRIGHT", -1, -1)
+    peek.bar:SetHeight(2)
+    peek.title = text(peek, "GameFontNormal", C.red)
+    peek.title:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, -10)
+    peek.title:SetWidth(PW - 20)
+    peek.rows = {}
+    for i = 1, 10 do
+        local r = {}
+        r.icon = peek:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(16, 16)
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.name = text(peek, "GameFontHighlightSmall", C.text)
+        r.name:SetWidth(PW - 20 - 20 - 58)
+        r.count = text(peek, "GameFontHighlightSmall", C.red, "RIGHT")
+        r.count:SetWidth(56)
+        peek.rows[i] = r
+    end
+    peek.more = text(peek, "GameFontDisableSmall", C.muted)
+    peek.remind = text(peek, "GameFontHighlightSmall", C.accent)
+    peek.remind:SetWidth(PW - 20)
+    peek.hint = text(peek, "GameFontDisableSmall", C.muted)
+    peek.hint:SetWidth(PW - 20)
+end
+
+function UI.FillPeek()
+    if not peek then
         return
     end
-    GameTooltip:SetOwner(owner, anchor or "ANCHOR_LEFT")
-    GameTooltip:AddLine("Bag Notebook", C.accent[1], C.accent[2], C.accent[3])
     local items = ns.char and ns.char.items or {}
     local m = ns.missing
+    local c
     if #items == 0 then
-        GameTooltip:AddLine("Your bag list is empty.", 0.7, 0.7, 0.7)
+        c = C.muted
+        peek.title:SetText("Your bag list is empty")
     elseif #m == 0 then
-        GameTooltip:AddLine("Everything is packed.", C.green[1], C.green[2], C.green[3])
+        c = C.green
+        peek.title:SetText("All " .. ns.N(#items) .. " packed")
     else
-        GameTooltip:AddLine(ns.N(#m) .. " missing:", C.red[1], C.red[2], C.red[3])
-        for i = 1, math.min(8, #m) do
-            local it = m[i]
-            GameTooltip:AddDoubleLine(ns.ItemName(it), ns.N(ns.counts[it.id] or 0) .. " / " .. ns.N(it.need), 1, 1, 1, C.red[1], C.red[2], C.red[3])
-        end
-        if #m > 8 then
-            GameTooltip:AddLine("...and " .. ns.N(#m - 8) .. " more", 0.7, 0.7, 0.7)
+        c = C.red
+        peek.title:SetText(ns.N(#m) .. (#m == 1 and " item missing" or " items missing"))
+    end
+    peek.title:SetTextColor(c[1], c[2], c[3])
+    peek.bar:SetColorTexture(c[1], c[2], c[3], 1)
+    local y = -32
+    for i, r in ipairs(peek.rows) do
+        local it = m[i]
+        if it then
+            r.icon:SetTexture(ns.ItemIcon(it.id))
+            r.icon:ClearAllPoints()
+            r.icon:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, y)
+            r.name:ClearAllPoints()
+            r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
+            r.name:SetText(ns.ItemName(it))
+            r.count:ClearAllPoints()
+            r.count:SetPoint("TOPRIGHT", peek, "TOPRIGHT", -10, y - 2)
+            r.count:SetText(ns.N(ns.counts[it.id] or 0) .. " / " .. ns.N(it.need))
+            r.icon:Show()
+            r.name:Show()
+            r.count:Show()
+            y = y - 19
+        else
+            r.icon:Hide()
+            r.name:Hide()
+            r.count:Hide()
         end
     end
-    GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Click: open    Right-click: settings", 0.6, 0.6, 0.6)
-    GameTooltip:AddLine(ns.db.ui.locked and "Position locked" or "Drag: move", 0.6, 0.6, 0.6)
-    GameTooltip:AddLine("Drop an item here to add it to the list", 0.6, 0.6, 0.6)
-    GameTooltip:Show()
+    peek.more:ClearAllPoints()
+    if #m > #peek.rows then
+        peek.more:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, y - 1)
+        peek.more:SetText("...and " .. ns.N(#m - #peek.rows) .. " more")
+        peek.more:Show()
+        y = y - 16
+    else
+        peek.more:Hide()
+    end
+    local nr = ns.NextReminder()
+    peek.remind:ClearAllPoints()
+    if nr then
+        y = y - 4
+        peek.remind:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, y)
+        peek.remind:SetText("Reminder in " .. ns.FormatLeft(nr.remindAt - time()) .. ": " .. ns.NoteTitle(nr))
+        peek.remind:Show()
+        y = y - 17
+    else
+        peek.remind:Hide()
+    end
+    peek.hint:ClearAllPoints()
+    peek.hint:SetPoint("TOPLEFT", peek, "TOPLEFT", 10, y - 5)
+    peek.hint:SetText("Click: open   Right-click: settings   " .. (ns.db.ui.locked and "Locked" or "Drag: move"))
+    peek:SetHeight(-y + 24)
 end
-UI.ButtonTooltip = button_tooltip
+
+function UI.ShowPeek(owner)
+    if not ns.char then
+        return
+    end
+    if not peek then
+        build_peek()
+    end
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
+    UI.FillPeek()
+    peek:ClearAllPoints()
+    local cx = owner and owner.GetCenter and owner:GetCenter()
+    local oscale = owner and owner.GetEffectiveScale and owner:GetEffectiveScale() or 1
+    local sw = screen()
+    if cx and sw and cx * oscale > sw / 2 then
+        peek:SetPoint("RIGHT", owner, "LEFT", -8, 0)
+    else
+        peek:SetPoint("LEFT", owner, "RIGHT", 8, 0)
+    end
+    peek.owner = owner
+    peek:Show()
+end
+
+function UI.HidePeek()
+    if peek then
+        peek:Hide()
+        peek.owner = nil
+    end
+end
+
+function UI.PeekShown()
+    return peek ~= nil and peek:IsShown()
+end
 
 local function build_button()
     btn = CreateFrame("Button", "BagNotebookButton", UIParent)
@@ -1322,6 +1605,16 @@ local function build_button()
     ring:SetSize(53, 53)
     ring:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
     ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    btn.ring = ring
+    -- red halo behind the ring while something is missing (round when the
+    -- client can mask a texture, otherwise only the ring changes colour)
+    local glow = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
+    glow:SetSize(34, 34)
+    glow:SetPoint("CENTER", btn, "TOPLEFT", 17, -15)
+    glow:SetColorTexture(1, 0.15, 0.15, 1)
+    btn.glowOK = glow.SetMask and pcall(glow.SetMask, glow, "Interface\\CharacterFrame\\TempPortraitAlphaMask") or false
+    glow:Hide()
+    btn.glow = glow
     local badge = CreateFrame("Frame", nil, btn)
     badge:SetSize(15, 15)
     badge:SetPoint("CENTER", btn, "TOPLEFT", 27, -4)
@@ -1358,29 +1651,51 @@ local function build_button()
     end)
     btn:SetScript("OnReceiveDrag", take_cursor)
     btn:SetScript("OnEnter", function(self)
-        button_tooltip(self)
+        if not self.moving then
+            UI.ShowPeek(self)
+        end
     end)
     btn:SetScript("OnLeave", function()
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
+        UI.HidePeek()
     end)
-    btn:SetScript("OnUpdate", function(self)
-        local untilT = self.pulseUntil
-        if not untilT then
-            return
-        end
-        local now = GetTime()
-        if now >= untilT then
-            self.pulseUntil = nil
-            self.icon:SetAlpha(1)
-            self.badge:SetAlpha(1)
-            return
-        end
+    btn:HookScript("OnDragStart", UI.HidePeek)
+end
+
+-- animation runs only while needed: the alert pulse, or the slow glow while
+-- something is missing
+local function animate(self)
+    local now = GetTime()
+    local untilT = self.pulseUntil
+    if untilT and now >= untilT then
+        self.pulseUntil = nil
+        untilT = nil
+        self.icon:SetAlpha(1)
+        self.badge:SetAlpha(1)
+    end
+    if untilT then
         local s = math.abs(math.sin((untilT - now) * 5))
         self.icon:SetAlpha(0.5 + 0.5 * s)
         self.badge:SetAlpha(0.55 + 0.45 * s)
-    end)
+    end
+    if self.warn and self.glowOK then
+        self.glow:SetAlpha(0.3 + 0.35 * (0.5 + 0.5 * math.sin(now * 3)))
+    end
+    if not untilT and not self.warn then
+        self:SetScript("OnUpdate", nil)
+    end
+end
+
+local function set_anim()
+    if not btn then
+        return
+    end
+    if btn.pulseUntil or btn.warn then
+        btn:SetScript("OnUpdate", animate)
+    else
+        btn:SetScript("OnUpdate", nil)
+        btn.icon:SetAlpha(1)
+        btn.badge:SetAlpha(1)
+    end
 end
 
 local function apply_button()
@@ -1397,10 +1712,19 @@ local function refresh_badge()
         return
     end
     local miss = #ns.missing
-    btn.badge:SetShown(miss > 0)
+    local warn = miss > 0
+    btn.badge:SetShown(warn)
     btn.badge.n:SetText(miss > 9 and "9+" or ns.N(miss))
-    if GameTooltip and GameTooltip:IsShown() and GameTooltip:GetOwner() == btn then
-        button_tooltip(btn)
+    btn.warn = warn
+    if warn then
+        btn.ring:SetVertexColor(1, 0.3, 0.3)
+    else
+        btn.ring:SetVertexColor(1, 1, 1)
+    end
+    btn.glow:SetShown(warn and btn.glowOK and true or false)
+    set_anim()
+    if UI.PeekShown() then
+        UI.FillPeek()
     end
 end
 
@@ -1576,6 +1900,130 @@ end)
 ns.On("alert", function()
     if btn and btn:IsShown() then
         btn.pulseUntil = GetTime() + 6
+        set_anim()
+    end
+end)
+
+-- -------------------------------------------------------- reminder popup
+local rq, rpop = {}, nil
+local function build_rpop()
+    rpop = CreateFrame("Frame", "BagNotebookReminder", UIParent)
+    rpop:SetSize(300, 104)
+    rpop:SetPoint("TOP", UIParent, "TOP", 0, -150)
+    rpop:SetFrameStrata("DIALOG")
+    rpop:SetToplevel(true)
+    rpop:SetClampedToScreen(true)
+    rpop:EnableMouse(true)
+    local bg = tex(rpop, "BACKGROUND", C.bg, 0.97)
+    bg:SetAllPoints()
+    border(rpop, C.accent)
+    local bar = tex(rpop, "ARTWORK", C.accent)
+    bar:SetPoint("TOPLEFT", rpop, "TOPLEFT", 1, -1)
+    bar:SetPoint("TOPRIGHT", rpop, "TOPRIGHT", -1, -1)
+    bar:SetHeight(2)
+    local icon = rpop:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(BOOK_ICON)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetSize(16, 16)
+    icon:SetPoint("TOPLEFT", rpop, "TOPLEFT", 10, -9)
+    rpop.head = text(rpop, "GameFontNormal", C.accent)
+    rpop.head:SetPoint("LEFT", icon, "RIGHT", 6, 0)
+    rpop.head:SetWidth(200)
+    rpop.more = text(rpop, "GameFontDisableSmall", C.muted, "RIGHT")
+    rpop.more:SetPoint("TOPRIGHT", rpop, "TOPRIGHT", -10, -11)
+    rpop.more:SetWidth(70)
+    rpop.title = text(rpop, "GameFontHighlight", C.text)
+    rpop.title:SetPoint("TOPLEFT", rpop, "TOPLEFT", 10, -32)
+    rpop.title:SetWidth(280)
+    rpop.body = text(rpop, "GameFontDisableSmall", C.muted)
+    rpop.body:SetPoint("TOPLEFT", rpop, "TOPLEFT", 10, -50)
+    rpop.body:SetWidth(280)
+    local function done()
+        table.remove(rq, 1)
+        UI.NextReminderPopup()
+    end
+    rpop.open = UI.Button(rpop, "Open note", 84, 22, function()
+        local e = rq[1]
+        done()
+        if e then
+            UI.Open()
+            UI.OpenNote(e.id)
+        end
+    end)
+    rpop.open:SetPoint("BOTTOMLEFT", rpop, "BOTTOMLEFT", 10, 10)
+    rpop.snooze = UI.Button(rpop, "+5 min", 64, 22, function()
+        local e = rq[1]
+        if e then
+            local ok, err = ns.SetReminder(e.id, time() + 300, "timer")
+            if not ok then
+                ns.Print(err)
+            end
+        end
+        done()
+    end)
+    rpop.snooze:SetPoint("LEFT", rpop.open, "RIGHT", 6, 0)
+    tip(rpop.snooze, "Snooze", "Remind me again in 5 minutes.")
+    rpop.dismiss = UI.Button(rpop, "Dismiss", 70, 22, done)
+    rpop.dismiss:SetPoint("BOTTOMRIGHT", rpop, "BOTTOMRIGHT", -10, 10)
+    rpop:Hide()
+end
+
+function UI.NextReminderPopup()
+    if not rpop then
+        build_rpop()
+    end
+    local e = rq[1]
+    if not e then
+        rpop:Hide()
+        return
+    end
+    rpop.head:SetText(e.missed and "Reminder (missed)" or "Reminder")
+    rpop.more:SetText(#rq > 1 and ("+" .. ns.N(#rq - 1) .. " more") or "")
+    rpop.title:SetText(e.title)
+    rpop.body:SetText(e.body ~= "" and e.body or " ")
+    rpop:Show()
+end
+
+function UI.ReminderQueue()
+    return rq, rpop
+end
+
+ns.On("reminder", function(n, missed)
+    for _, e in ipairs(rq) do
+        if e.id == n.id then
+            return
+        end
+    end
+    table.insert(rq, { id = n.id, title = ns.NoteTitle(n), body = ns.NotePreview(n), missed = missed })
+    while #rq > 20 do
+        table.remove(rq, 1)
+    end
+    UI.NextReminderPopup()
+end)
+
+ns.On("reminders", function()
+    if win and win:IsShown() then
+        if view == "notes" then
+            UI.RefreshNotes()
+        elseif view == "editor" then
+            UI.RefreshReminder()
+        end
+    end
+    if UI.PeekShown() then
+        UI.FillPeek()
+    end
+end)
+
+ns.On("tick", function()
+    if win and win:IsShown() then
+        if view == "editor" then
+            UI.RefreshReminder()
+        elseif view == "notes" and ns.NextReminder() then
+            pages.notes.list:Redraw()
+        end
+    end
+    if UI.PeekShown() and ns.NextReminder() then
+        UI.FillPeek()
     end
 end)
 
@@ -1613,13 +2061,11 @@ end
 function BagNotebook_OnCompartmentEnter(_, frame)
     ns.Safe("compartment", function()
         if ns.char then
-            button_tooltip(frame or UIParent, "ANCHOR_LEFT")
+            UI.ShowPeek(frame or btn)
         end
     end)
 end
 
 function BagNotebook_OnCompartmentLeave()
-    if GameTooltip then
-        GameTooltip:Hide()
-    end
+    UI.HidePeek()
 end
