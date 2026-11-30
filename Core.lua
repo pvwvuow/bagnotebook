@@ -1662,6 +1662,12 @@ function ns.Share(pf, chat, target)
     if #outq > 40 then
         return false, "Still sending the last share, wait a moment."
     end
+    if C_ChatInfo and type(C_ChatInfo.InChatMessagingLockdown) == "function" then
+        local okL, locked = pcall(C_ChatInfo.InChatMessagingLockdown)
+        if okL and locked then
+            return false, "The game blocks addon chat right now (boss fight or timed run). Try again after."
+        end
+    end
     local lines = ns.ShareLines(pf)
     for _, l in ipairs(lines) do
         enqueue({ text = l, chat = chat, target = target })
