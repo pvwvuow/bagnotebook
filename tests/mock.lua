@@ -19,7 +19,7 @@ M.KNOWN_EVENTS = {
     ZONE_CHANGED_NEW_AREA = 1, READY_CHECK = 1, BAG_UPDATE_DELAYED = 1, BAG_UPDATE = 1,
     PLAYERBANKSLOTS_CHANGED = 1, BANKFRAME_OPENED = 1, PLAYER_REGEN_ENABLED = 1,
     GET_ITEM_INFO_RECEIVED = 1, PLAYER_LOGOUT = 1, UI_SCALE_CHANGED = 1, DISPLAY_SIZE_CHANGED = 1,
-    CHAT_MSG_ADDON = 1,
+    CHAT_MSG_ADDON = 1, GROUP_ROSTER_UPDATE = 1, PLAYER_GUILD_UPDATE = 1,
 }
 M.chat = {} -- { text=, chat=, target= } sent with SendChatMessage
 M.addon = {} -- { prefix=, text=, chat=, target= } sent with SendAddonMessage
@@ -225,6 +225,10 @@ end
 UIParent = new("Frame", nil, "UIParent")
 UIParent.w, UIParent.h = 1920, 1080
 DEFAULT_CHAT_FRAME = new("Frame", UIParent)
+Minimap = new("Frame", UIParent, "Minimap")
+Minimap.w, Minimap.h = 140, 140
+M.cursorX, M.cursorY = 0, 0
+function GetCursorPosition() return M.cursorX, M.cursorY end
 GameTooltip = new("GameTooltip", UIParent, "GameTooltip")
 GameTooltip.shown = false
 RaidWarningFrame = new("Frame", UIParent)
