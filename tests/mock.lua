@@ -19,7 +19,12 @@ M.KNOWN_EVENTS = {
     ZONE_CHANGED_NEW_AREA = 1, READY_CHECK = 1, BAG_UPDATE_DELAYED = 1, BAG_UPDATE = 1,
     PLAYERBANKSLOTS_CHANGED = 1, BANKFRAME_OPENED = 1, PLAYER_REGEN_ENABLED = 1,
     GET_ITEM_INFO_RECEIVED = 1, PLAYER_LOGOUT = 1, UI_SCALE_CHANGED = 1, DISPLAY_SIZE_CHANGED = 1,
+    CHAT_MSG_ADDON = 1,
 }
+M.chat = {} -- { text=, chat=, target= } sent with SendChatMessage
+M.addon = {} -- { prefix=, text=, chat=, target= } sent with SendAddonMessage
+M.prefixes = {}
+M.group, M.raid, M.guild = false, false, false
 
 local frames = {}
 M.frames = frames
@@ -247,7 +252,10 @@ function RaidNotice_AddMessage(_, text) table.insert(M.center, text) end
 function PlaySound() M.sounds = M.sounds + 1 end
 function GetTime() return M.time end
 function time() return math.floor(M.time) end
-function UnitName() return "Tester" end
+function UnitName(u)
+    if u == "target" then return M.targetName, M.targetRealm end
+    return "Tester"
+end
 function GetRealmName() return "Realm" end
 function InCombatLockdown() return M.combat end
 function UnitAffectingCombat() return M.combat end
@@ -317,6 +325,23 @@ C_Timer = {
     After = function(sec, fn) table.insert(M.timers, { at = M.time + sec, fn = fn }) end,
 }
 C_AddOns = { GetAddOnMetadata = function() return "1.0.0" end }
+C_ChatInfo = {
+    RegisterAddonMessagePrefix = function(p) M.prefixes[p] = true return true end,
+    SendAddonMessage = function(prefix, text, chat, target)
+        assert(#prefix <= 16 and #text <= 255, "addon message too long: " .. #text)
+        table.insert(M.addon, { prefix = prefix, text = text, chat = chat, target = target })
+    end,
+}
+function SendChatMessage(text, chat, lang, target)
+    assert(#text <= 255, "chat message too long: " .. #text)
+    table.insert(M.chat, { text = text, chat = chat, target = target })
+end
+function IsInGroup() return M.group or M.raid end
+function IsInRaid() return M.raid end
+function IsInGuild() return M.guild end
+function UnitExists(u) return u == "target" and M.targetName ~= nil end
+function UnitIsPlayer() return true end
+function Ambiguate(n) return (string.match(n, "^([^%-]+)")) or n end
 date = os.date
 unpack = unpack or table.unpack
 
