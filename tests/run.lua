@@ -803,6 +803,143 @@ ns.db.opts.acceptShares = true
 ok(M.prefixes["BagNotebook"], "addon prefix registered")
 if LEGACY then GetItemCount = realCount2 else C_Item.GetItemCount = realCount2 end
 
+-- ------------------------------------------------------------ getting low (orange)
+local lowFake = {}
+local lowCnt = function(id) return lowFake[id] or 0 end
+if LEGACY then GetItemCount = lowCnt else C_Item.GetItemCount = lowCnt end
+for _, pf in ipairs(ns.char.profiles) do pf.on = false end
+ok(ns.NewProfile("Low test"), "list for the orange tests")
+local li
+for i, pf in ipairs(ns.char.profiles) do if pf.name == "Low test" then li = i end end
+ns.SelectProfile(li)
+ns.SetProfileState(li, "active")
+ns.AddItem(6948, 1)
+ns.AddItem(118, 20)
+lowFake[6948], lowFake[118] = 5, 150
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#ns.missing == 0 and #ns.low == 0, "nothing low without an early warning")
+ok(ns.SetLow(118, 100), "early warning set")
+ok(ns.FindItem(118).low == 100, "stored on the item")
+ok(not ns.SetLow(118, 100), "same value: no change")
+M.prints, M.sounds = {}, 0
+lowFake[118] = 100
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#ns.low == 1 and ns.low[1].id == 118, "at the amount: low (or fewer)")
+ok(#ns.missing == 0, "low is not missing")
+ok(#M.prints == 0 and M.sounds == 0 and #M.center == 0, "orange is silent by default: no chat, sound or center text")
+ok(btn.lowBadge:IsShown() and btn.lowBadge.n:GetText() == "1", "orange counter on the floating button")
+local mmb2 = _G.BagNotebookMinimapButton
+ok(not mmb2 or mmb2.lowBadge:IsShown(), "orange counter on the minimap button too")
+ok(not btn.badge:IsShown() and not btn.warn, "no red counter, no red ring for low")
+lowFake[118] = 101
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#ns.low == 0 and not btn.lowBadge:IsShown(), "above it again: orange gone")
+ns.db.opts.lowChat, ns.db.opts.lowSound = true, true
+lowFake[118] = 60
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(has(M.prints, "getting low") and has(M.prints, "60 left"), "chat line when turned on")
+ok(M.sounds == 1, "soft sound when turned on")
+M.prints, M.sounds = {}, 0
+lowFake[118] = 55
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#M.prints == 0 and M.sounds == 0, "said once, not on every bag change")
+ns.db.opts.lowChat, ns.db.opts.lowSound = false, false
+-- red and orange together
+lowFake[6948] = 0
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(btn.badge:IsShown() and btn.lowBadge:IsShown(), "red and orange counters side by side")
+ok(btn.lowBadge.points[1][4] == 12, "orange sits left of the red one")
+lowFake[118] = 10
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#ns.low == 0 and #ns.missing == 2, "under what you need: red, not orange")
+lowFake[6948], lowFake[118] = 5, 60
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+-- quiet lists never count for the orange counter
+ns.SetProfileState(li, "quiet")
+ok(#ns.low == 0 and #ns.lowOn == 1 and not btn.lowBadge:IsShown(), "quiet list: no orange counter, still in the hover panel")
+ns.SetProfileState(li, "active")
+-- the hover panel lists low items in orange
+ns.UI.ShowPeek(btn)
+local pk = _G.BagNotebookPeek
+ok(pk.title:GetText():find("getting low", 1, true) ~= nil, "hover title: all packed, getting low")
+ok(pk.rows[1].count:GetText() == "60 / 20", "hover row shows the low item")
+ns.UI.HidePeek()
+-- the bag row and the editor
+ns.UI.Open("bag")
+local brow
+for _, r in ipairs(pages.bag.list.rows) do if r.item and r.item.id == 118 then brow = r end end
+ok(brow and brow.count:GetText() == "60 / 20", "bag row count")
+ok(brow.count.color and brow.count.color[2] < 0.7 and brow.count.color[1] == 1, "bag row count is orange")
+ok(pages.bag.status:GetText():find("1 low", 1, true) ~= nil, "status line says 1 low")
+brow.cbtn:Click()
+local lp = pages.bag.lowPanel
+ok(lp and lp:IsShown() and lp.edit:GetText() == "100", "click the count: editor with the amount")
+lp.minus:Click()
+ok(ns.FindItem(118).low == 99, "minus lowers it")
+lp.edit:SetText("5")
+lp.edit:Fire("OnEnterPressed")
+ok(ns.FindItem(118).low == 20, "below what you need: raised to the need")
+lp.off:Click()
+ok(ns.FindItem(118).low == nil and lp.edit:GetText() == "", "turn off")
+lp.plus:Click()
+ok(ns.FindItem(118).low == 20, "plus from off starts at the need")
+lp.done:Click()
+ok(not lp:IsShown(), "done closes it")
+brow:Fire("OnMouseUp", "RightButton")
+ok(lp:IsShown(), "right-click opens it too")
+ns.RemoveItem(118)
+ok(not lp:IsShown(), "removed item closes the editor")
+ns.AddItem(118, 20)
+ns.SetLow(118, 100)
+-- share keeps the early warning, old format still reads
+local payload = ns.SharePayload(ns.Profile())
+ok(table.concat(payload):find("118:20:100", 1, true) ~= nil, "payload carries the early warning")
+M.popups = {}
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "31/1/1/1;Mix;118:20:100,6948:2,999:1:0", "WHISPER", "Lowfriend")
+ok(#M.popups == 1, "share with early warnings offered")
+local off2 = M.popups[1].data
+ok(off2.items[1].low == 100 and off2.items[2].low == nil and off2.items[3].low == nil, "low read; old style and 0 mean off")
+ns.ImportShare(off2)
+local imp
+for _, pf in ipairs(ns.char.profiles) do if pf.name:find("Lowfriend", 1, true) then imp = pf end end
+ok(imp and imp.items[1].low == 100, "imported list keeps it")
+M.popups = {}
+-- saved data repair keeps sane values only
+ns.char.profiles[li].items[1].low = -5
+ns.char.profiles[li].items[1].need = 1
+BagNotebookDB = ns.db
+ns.InitDB()
+ns.InitChar()
+ok(ns.char.profiles[li].items[1].low == nil and ns.char.profiles[li].items[2].low == 100, "bad saved values dropped, good kept")
+-- settings: new options, the page scrolls
+ns.UI.Open("settings")
+local sp = pages.settings
+ok(sp.bodyH > 346, "settings taller than the window: it scrolls")
+sp.scroll:Fire("OnMouseWheel", -1)
+ok(sp.offset == 42, "mouse wheel scrolls")
+sp.scroll:Fire("OnMouseWheel", -50)
+ok(sp.offset == sp.bodyH - (372 - 28), "stops at the end")
+sp.scroll:Fire("OnMouseWheel", 50)
+ok(sp.offset == 0, "back to the top")
+local lowCheck
+for _, c in ipairs(sp.checks) do if c.label:GetText() == "Orange counter on the buttons" then lowCheck = c end end
+ok(lowCheck, "orange counter option")
+lowCheck:Click()
+ok(ns.db.opts.lowBadge == false and not btn.lowBadge:IsShown(), "turning it off hides the orange counter at once")
+lowCheck:Click()
+ok(btn.lowBadge:IsShown(), "and back")
+ok(ns.OPT_DEFAULTS.lowChat == false and ns.OPT_DEFAULTS.lowSound == false and ns.OPT_DEFAULTS.lowBadge == true, "defaults: counter on, chat and sound off")
+for _, pf in ipairs(ns.char.profiles) do pf.on = true end
+if LEGACY then GetItemCount = realCount2 else C_Item.GetItemCount = realCount2 end
+
 -- logout while editing keeps the note
 ns.UI.Open("notes")
 pages.notes.new:Click()

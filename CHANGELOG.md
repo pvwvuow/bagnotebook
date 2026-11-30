@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+- Early warning (orange) per item: click the count in the Bag list (or right-click
+  the row) and set an amount. At that many or fewer the row is orange and an orange
+  counter shows next to the red one on both buttons. The hover panel lists these
+  items in orange after the missing ones.
+- Quiet by default: no sound, no chat line, no ring effect. Settings > Getting low:
+  orange counter (on), chat line (off), soft click (off). Said once per item, not on
+  every bag change. Quiet lists never add to the orange counter.
+- Shared lists carry the early warning (older versions still read them).
+- Settings scroll with the mouse wheel.
+
 ## 1.3.1
 - Loads in every current game: Retail 12.1.5, Mists of Pandaria Classic 5.5.4,
   Titan Reforged 3.80.2, Burning Crusade Anniversary 2.5.6, Forever 1.60.1 and

@@ -9,6 +9,9 @@ tells you when one is missing, before you need it.
 - Drag items from your bags onto the list, pick them with **From bags**, shift-click
   a link, or type the name or item ID.
 - Set how many you need with - and +. Each row shows have / need, red when short.
+- Early warning: click the count and set an amount (for example 100 arrows). At that
+  many or fewer it turns orange, with an orange counter on the buttons. Silent unless
+  you turn on chat or sound for it.
 - Only your bags count. You can let the bank count too.
 - Each character has its own lists.
 
@@ -24,14 +27,15 @@ You are warned when something is missing:
 - when you log in
 - when you enter a dungeon or raid
 - on a ready check
-- when an item runs out or gets low (waits until combat ends)
+- when an item drops under the amount you need (waits until combat ends)
 
 Choose middle of the screen, chat and/or sound. Every warning can be turned off.
 
 ## Buttons
 
 - Floating button and minimap button (hide either one).
-- The ring turns red with a badge when something is missing.
+- The ring turns red with a badge when something is missing; an orange badge counts
+  items getting low.
 - Hover it to see what is missing. No click needed.
 
 ## Notes

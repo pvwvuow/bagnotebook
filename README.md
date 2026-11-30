@@ -25,6 +25,10 @@ Classic Era.
   name or item ID.
 - Set how many you need with - and + (shift-click: 10 at a time).
 - Each row shows `have / need`, red when you are short.
+- **Early warning (orange):** click the count (or right-click the row) and set an
+  amount, for example 100 arrows. At that many or fewer the row turns orange and an
+  orange counter shows next to the red one on the buttons. Silent by default: no
+  sound, no message, no effect (chat and a soft click can be turned on in Settings).
 - Bag lists are per character.
 
 **Lists (profiles)**
@@ -35,8 +39,8 @@ Classic Era.
 
 **Warnings**
 - When something is missing: on login, entering a dungeon or raid, on a ready check,
-  and when an item runs out or gets low (for example your last potion).
-- The "running low" warning waits until combat ends. No warnings on loading screens.
+  and when an item drops under the amount you need (for example your last potion).
+- That warning waits until combat ends. No warnings on loading screens.
 - Each warning can use the middle of the screen, chat (with item links) and a sound.
   Every one has its own switch in Settings.
 - Only the bags count, unless you turn on **Count items in my bank too**.
