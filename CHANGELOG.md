@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+- Lists (profiles): as many bag lists as you need (up to 20 per character), each Active
+  (counted, warns you), Quiet (counted, never warns: no alerts, no red ring) or Off (ignored).
+  The same item on two active lists counts once, with the bigger amount.
+- Share a list to party, raid, guild or a player (whisper, or your target): item links anyone
+  can click, plus data another Bag Notebook can import as a new list (it asks first).
+- Lists saved by 1.0/1.1 become the list "Default".
+
 ## 1.1.0
 - Floating button: the ring turns red with a soft glow while something is missing.
 - Hover the button (no click): a panel lists what is missing, have / need, and the next reminder.

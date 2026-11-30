@@ -10,6 +10,10 @@ A small, light WoW addon: a floating button opens a window with two tabs.
   (`have / need`, red when short). Add items by dragging them from your bags (onto the
   list or onto the floating button), with **From bags** (click what you carry), by
   shift-clicking a link while the tab is open, or by typing a name or item ID.
+- **Lists (profiles)**: keep several bag lists (Raid, Fishing, PvP...). Each is **Active**
+  (counted, warns you), **Quiet** (counted, never warns) or **Off** (ignored).
+- **Share**: send a list to party, raid, guild or a player as clickable item links; players
+  with Bag Notebook get an offer to import it as a new list.
 
 ## Alerts
 
