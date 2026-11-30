@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Bag Notebook
+## Notes: Notes plus a packing list for your bags. Warns you when something you always carry is missing.
+## Author: BagNotebook
+## Version: 1.0.0
+## AllowLoadGameType: forever
+## SavedVariables: BagNotebookDB
+## IconTexture: Interface\Icons\INV_Misc_Book_09
+## AddonCompartmentFunc: BagNotebook_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: BagNotebook_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: BagNotebook_OnCompartmentLeave
+
+Core.lua
+UI.lua
