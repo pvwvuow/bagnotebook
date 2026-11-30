@@ -376,7 +376,7 @@ local function make_movable(f, handle, key, canMove, dx, dy)
 end
 
 -- ------------------------------------------------------------- state
-local win, btn
+local win, btn, mm -- mm = the minimap button
 local pages = {}
 local view = "notes" -- notes / editor / bag / settings
 local editing = nil -- the note open in the editor
@@ -1250,7 +1250,7 @@ function UI.BuildProfiles(p)
             return
         end
         if #pf.items > 0 and StaticPopupDialogs and StaticPopup_Show then
-            StaticPopup_Show("BAGNOTEBOOK_DELETE_LIST", pf.name, ns.N(#pf.items), ns.char.current)
+            StaticPopup_Show("BAGNOTEBOOK_DELETE_LIST", pf.name, ns.N(#pf.items), pf)
             return
         end
         local name = pf.name
@@ -1521,14 +1521,20 @@ local function build_settings(p)
     add("Write it in chat (with item links)", "With this and the middle-of-screen message both off, chat is used anyway.", "chat", 18, master)
     head("Counting")
     add("Count items in my bank too", "Off: only the bags count, the safe choice for \"do I have it with me\".", "bank", 0)
-    head("Floating button")
-    local show = check(p, CW, "Show the floating button", "Hidden: open the notebook with /bnote.", function()
+    head("Buttons")
+    local mmc = check(p, CW, "Show the minimap button", "On the edge of the minimap; drag it around the edge.", function()
+        return ns.db.ui.minimap
+    end, function(v)
+        ns.db.ui.minimap = v and true or false
+    end, 0)
+    rows[#rows + 1] = mmc
+    local show = check(p, CW, "Show the floating button", "Hidden: open the notebook with /bnote or the minimap button.", function()
         return not ns.db.ui.hidden
     end, function(v)
         ns.db.ui.hidden = not v
     end, 0)
     rows[#rows + 1] = show
-    local lock = check(p, CW, "Lock its position", nil, function()
+    local lock = check(p, CW, "Lock both buttons in place", nil, function()
         return ns.db.ui.locked
     end, function(v)
         ns.db.ui.locked = v and true or false
@@ -1552,8 +1558,8 @@ local function build_settings(p)
     end
 
     local sizeLabel = text(p, "GameFontHighlightSmall", C.text)
-    sizeLabel:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 34)
-    sizeLabel:SetText("Button size")
+    sizeLabel:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 5)
+    sizeLabel:SetText("Floating button size")
     p.size = text(p, "GameFontHighlightSmall", C.accent, "CENTER")
     p.size:SetWidth(44)
     local minus = UI.Button(p, "-", 20, 18, function()
@@ -1571,11 +1577,7 @@ local function build_settings(p)
         ns.db.ui.button, ns.db.ui.window = nil, nil
         ns.Fire("options")
     end)
-    reset:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 32)
-    local ver = text(p, "GameFontDisableSmall", C.muted)
-    ver:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 4)
-    ver:SetWidth(CW)
-    ver:SetText("Bag Notebook " .. (UI.Version() or "") .. "   /bnote for commands")
+    reset:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 1)
 end
 
 function UI.RefreshSettings()
@@ -1688,7 +1690,7 @@ local function build_window()
             show("settings")
         end
     end)
-    tip(gear, "Settings")
+    tip(gear, "Settings", "Bag Notebook " .. (UI.Version() or "") .. ". Type /bnote for commands.")
     win.gear = gear
 
     local tw = W / 2
@@ -1902,8 +1904,10 @@ function UI.PeekShown()
     return peek ~= nil and peek:IsShown()
 end
 
-local function build_button()
-    btn = CreateFrame("Button", "BagNotebookButton", UIParent)
+-- the round button (book icon in a minimap-style ring, red glow, badge);
+-- used for the floating button and the minimap button
+local function ring_button(name, parent)
+    local btn = CreateFrame("Button", name, parent)
     btn:SetSize(31, 31)
     btn:SetFrameStrata("MEDIUM")
     btn:SetFrameLevel(10)
@@ -1950,9 +1954,6 @@ local function build_button()
     badge:Hide()
     btn.badge = badge
 
-    make_movable(btn, btn, "button", function()
-        return not ns.db.ui.locked
-    end, 0, -160)
     btn:SetScript("OnClick", function(self, button)
         if take_cursor() then
             return
@@ -1979,7 +1980,99 @@ local function build_button()
     btn:SetScript("OnLeave", function()
         UI.HidePeek()
     end)
+    return btn
+end
+
+local function build_button()
+    btn = ring_button("BagNotebookButton", UIParent)
+    make_movable(btn, btn, "button", function()
+        return not ns.db.ui.locked
+    end, 0, -160)
     btn:HookScript("OnDragStart", UI.HidePeek)
+end
+
+-- ---- minimap button: sits on the minimap's edge, drag it around the edge
+local function minimap_shape()
+    if type(GetMinimapShape) == "function" then
+        local ok, v = pcall(GetMinimapShape)
+        if ok and type(v) == "string" then
+            return v
+        end
+    end
+    return "ROUND"
+end
+
+local function place_minimap()
+    if not mm then
+        return
+    end
+    local a = math.rad(ns.db.ui.mmAngle)
+    local x, y = math.cos(a), math.sin(a)
+    local r = ((Minimap:GetWidth() or 140) / 2) + 5
+    if minimap_shape() == "SQUARE" then
+        -- push the point out to the square's edge
+        local m = math.max(math.abs(x), math.abs(y))
+        if m > 0 then
+            x, y = x / m, y / m
+        end
+    end
+    mm:ClearAllPoints()
+    mm:SetPoint("CENTER", Minimap, "CENTER", x * r, y * r)
+end
+UI.PlaceMinimap = place_minimap
+
+local atan2 = math.atan2 or math.atan
+function UI.MinimapAngleAt(cx, cy)
+    local mx, my = Minimap:GetCenter()
+    local s = Minimap:GetEffectiveScale()
+    if not mx or not s or s <= 0 then
+        return nil
+    end
+    local d = math.deg(atan2(cy / s - my, cx / s - mx))
+    return (d % 360)
+end
+
+local function build_minimap()
+    if type(Minimap) ~= "table" then
+        return
+    end
+    mm = ring_button("BagNotebookMinimapButton", Minimap)
+    mm:SetFrameStrata("MEDIUM")
+    mm:SetFrameLevel((Minimap:GetFrameLevel() or 1) + 8)
+    mm:RegisterForDrag("LeftButton")
+    local drag = CreateFrame("Frame", nil, mm)
+    drag:Hide()
+    drag:SetScript("OnUpdate", function()
+        if type(GetCursorPosition) ~= "function" then
+            return
+        end
+        local d = UI.MinimapAngleAt(GetCursorPosition())
+        if d then
+            ns.db.ui.mmAngle = d
+            place_minimap()
+        end
+    end)
+    mm:SetScript("OnDragStart", function(self)
+        if ns.db.ui.locked then
+            return
+        end
+        self.moving = true
+        UI.HidePeek()
+        drag:Show()
+    end)
+    mm:SetScript("OnDragStop", function(self)
+        if not self.moving then
+            return
+        end
+        self.moving = false
+        drag:Hide()
+        self.draggedAt = GetTime()
+    end)
+    mm:HookScript("OnHide", function(self)
+        self.moving = false
+        drag:Hide()
+    end)
+    mm.drag = drag
 end
 
 -- animation runs only while needed: the alert pulse, or the slow glow while
@@ -2007,15 +2100,14 @@ local function animate(self)
 end
 
 local function set_anim()
-    if not btn then
-        return
-    end
-    if btn.pulseUntil or btn.warn then
-        btn:SetScript("OnUpdate", animate)
-    else
-        btn:SetScript("OnUpdate", nil)
-        btn.icon:SetAlpha(1)
-        btn.badge:SetAlpha(1)
+    for _, b in ipairs({ btn, mm }) do
+        if b.pulseUntil or b.warn then
+            b:SetScript("OnUpdate", animate)
+        else
+            b:SetScript("OnUpdate", nil)
+            b.icon:SetAlpha(1)
+            b.badge:SetAlpha(1)
+        end
     end
 end
 
@@ -2026,6 +2118,10 @@ local function apply_button()
     btn:SetScale(ns.db.ui.scale)
     apply_pos(btn, "button", 0, -160)
     btn:SetShown(not ns.db.ui.hidden)
+    if mm then
+        place_minimap()
+        mm:SetShown(ns.db.ui.minimap)
+    end
 end
 
 local function refresh_badge()
@@ -2034,15 +2130,17 @@ local function refresh_badge()
     end
     local miss = #ns.missing
     local warn = miss > 0
-    btn.badge:SetShown(warn)
-    btn.badge.n:SetText(miss > 9 and "9+" or ns.N(miss))
-    btn.warn = warn
-    if warn then
-        btn.ring:SetVertexColor(1, 0.3, 0.3)
-    else
-        btn.ring:SetVertexColor(1, 1, 1)
+    for _, b in ipairs({ btn, mm }) do
+        b.badge:SetShown(warn)
+        b.badge.n:SetText(miss > 9 and "9+" or ns.N(miss))
+        b.warn = warn
+        if warn then
+            b.ring:SetVertexColor(1, 0.3, 0.3)
+        else
+            b.ring:SetVertexColor(1, 1, 1)
+        end
+        b.glow:SetShown(warn and b.glowOK and true or false)
     end
-    btn.glow:SetShown(warn and btn.glowOK and true or false)
     set_anim()
     if UI.PeekShown() then
         UI.FillPeek()
@@ -2091,7 +2189,7 @@ function UI.IsOpen()
 end
 
 UI.Frames = function()
-    return win, btn, pages, tabs
+    return win, btn, pages, tabs, mm
 end
 
 -- shift-click on an item link: into the note being written, or onto the
@@ -2174,8 +2272,13 @@ local function popups()
         button2 = NO or "No",
         OnAccept = function(self, data)
             ns.Safe("delete list", function()
-                local idx = data or (self and self.data)
-                local pf = ns.char.profiles[idx]
+                local pf = data or (self and self.data)
+                local idx
+                for i, q in ipairs(ns.char.profiles) do
+                    if q == pf then
+                        idx = i
+                    end
+                end
                 local ok, err = ns.DeleteProfile(idx)
                 if pages.bag then
                     pages.bag.profPanel:Say(ok and ("Deleted \"" .. (pf and pf.name or "") .. "\".") or err, not ok)
@@ -2209,6 +2312,7 @@ end
 ns.On("login", function()
     build_window()
     build_button()
+    build_minimap()
     popups()
     ns.Safe("hooks", hook_links)
     apply_button()
@@ -2245,6 +2349,11 @@ ns.On("profiles", function()
     refresh_badge()
 end)
 
+-- group or guild changed: the share buttons follow
+ns.On("roster", function()
+    UI.RefreshShare()
+end)
+
 ns.On("shareoffer", function(offer)
     if StaticPopupDialogs and StaticPopup_Show and StaticPopupDialogs["BAGNOTEBOOK_IMPORT"] then
         StaticPopup_Show("BAGNOTEBOOK_IMPORT", offer.sender, "\"" .. offer.name .. "\" (" .. ns.N(#offer.items) .. " items)", offer)
@@ -2264,12 +2373,17 @@ ns.On("options", function()
         if win:IsShown() and view == "settings" then
             UI.RefreshSettings()
         end
+        UI.RefreshShare()
     end
 end)
 
 ns.On("alert", function()
-    if btn and btn:IsShown() then
-        btn.pulseUntil = GetTime() + 6
+    if btn then
+        for _, b in ipairs({ btn, mm }) do
+            if b:IsShown() then
+                b.pulseUntil = GetTime() + 6
+            end
+        end
         set_anim()
     end
 end)
@@ -2411,6 +2525,7 @@ end
 resize:SetScript("OnEvent", function()
     if ns.db and btn then
         ns.Safe("resize", function()
+            place_minimap()
             apply_button()
             apply_pos(win, "window", 0, 40)
         end)
