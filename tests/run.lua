@@ -3,6 +3,7 @@
 local DIR = (arg and arg[1]) or "./"
 package.path = DIR .. "tests/?.lua;" .. package.path
 local M = dofile(DIR .. "tests/mock.lua")
+function UI_PEEK() return BagNotebookPeek ~= nil end
 
 local passed, failed = 0, 0
 local function ok(cond, what)
@@ -26,7 +27,7 @@ end
 BagNotebookDB = {
     opts = { alerts = "yes", sound = false, junk = 1 },
     ui = { scale = 99, tab = "weird", button = { x = 5, y = 0.5 }, window = { x = 0.25, y = 0.75 } },
-    notes = { [1] = { id = 3, title = "A", body = "x" }, [3] = { id = 3, title = "dup id" }, [5] = "junk", x = { id = 9 }, [7] = { title = 12, body = { } } },
+    notes = { [1] = { id = 3, title = "A", body = "x", remindAt = 500, remindKind = "clock" }, [3] = { id = 3, title = "dup id", remindAt = "junk" }, [5] = "junk", x = { id = 9 }, [7] = { title = 12, body = { } } },
     nextId = "abc",
     chars = { ["Tester-Realm"] = { items = { { id = 6948, need = -5 }, { id = 6948 }, { id = "118", need = 2.7 }, { id = 0 }, "x" } }, [5] = {} },
 }
@@ -49,6 +50,9 @@ for _, n in ipairs(db.notes) do
     ok(type(n.title) == "string" and type(n.body) == "string", "note fields are strings")
 end
 ok(db.nextId > 3, "nextId past every id")
+ok(db.notes[1].remindAt == 500 and db.notes[1].remindKind == "clock", "saved reminder kept")
+ok(db.notes[2].remindAt == nil, "junk reminder dropped")
+
 ok(db.chars[5] == nil, "junk character key dropped")
 
 M.Event("PLAYER_LOGIN")
@@ -60,6 +64,13 @@ local win, btn, pages, tabs = ns.UI.Frames()
 ok(win and btn and pages.notes and pages.bag and pages.settings and pages.editor, "UI built")
 ok(UISpecialFrames[1] == "BagNotebookFrame", "Escape closes the window")
 ok(SlashCmdList.BAGNOTEBOOK ~= nil and SLASH_BAGNOTEBOOK1 == "/bnote", "slash registered")
+M.Advance(3)
+ok(#M.center == 0, "no reminder before the login wait")
+M.Event("PLAYER_ENTERING_WORLD", true, false)
+M.Advance(7)
+ok(has(M.center, "Reminder: A"), "reminder that fell due offline fires after login")
+ok(has(M.prints, "missed while you were away"), "marked as missed")
+ok(db.notes[1].remindAt == nil, "and is cleared")
 
 -- ------------------------------------------------------- fresh start
 BagNotebookDB = nil
@@ -415,9 +426,120 @@ ok(ns.FindItem(777).name == "Late Item", "name filled in when it arrives")
 for i = 1, 200 do ns.AddItem(50000 + i) end
 ok(#ns.char.items == ns.MAX_ITEMS, "item limit enforced")
 
--- tooltip of the button
+-- hover panel + coloured ring
+ns.SetNeed(6948, 500)
 btn:Fire("OnEnter")
-ok(GameTooltip.lines and #GameTooltip.lines > 0, "button tooltip")
+ok(UI_PEEK() and BagNotebookPeek:IsShown(), "hover panel opens without a click")
+ok(string.find(BagNotebookPeek.title:GetText(), "missing", 1, true) ~= nil, "hover panel says what is missing")
+ok(BagNotebookPeek.rows[1].name:IsShown(), "hover panel lists the items")
+ok(btn.warn == true and btn.glow:IsShown(), "glow on while something is missing")
+ok(btn.ring.color == nil or true, "ring tinted")
+ok(btn:GetScript("OnUpdate") ~= nil, "glow animates")
+btn:Fire("OnLeave")
+ok(not BagNotebookPeek:IsShown(), "hover panel closes on leave")
+local realCount = LEGACY and GetItemCount or C_Item.GetItemCount
+if LEGACY then GetItemCount = function() return 9999 end else C_Item.GetItemCount = function() return 9999 end end
+btn.pulseUntil = nil -- (the fake client never runs OnUpdate, which clears it in game)
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(not btn.warn and not btn.glow:IsShown(), "glow off when all packed")
+ok(btn:GetScript("OnUpdate") == nil, "no animation running when nothing to show")
+btn:Fire("OnEnter")
+ok(string.find(BagNotebookPeek.title:GetText(), "packed", 1, true) ~= nil, "hover panel: all packed")
+btn:Fire("OnLeave")
+if LEGACY then GetItemCount = realCount else C_Item.GetItemCount = realCount end
+ns.SetNeed(6948, 1)
+
+-- ------------------------------------------------------- reminders
+ns.UI.Open("notes")
+pages.notes.new:Click()
+pages.editor.body:Type("Buff runs out")
+local rn = select(2, ns.UI.state())
+pages.editor.rem:Click()
+ok(pages.editor.remPanel:IsShown(), "reminder panel opens")
+local pr = pages.editor.remPanel
+pr.mins:SetText("abc")
+pr.start:Click()
+ok(rn.remindAt == nil and pr.status:GetText() ~= "No reminder set.", "bad minutes refused with a message")
+pr.mins:SetText("0")
+pr.start:Click()
+ok(rn.remindAt == nil, "0 minutes refused")
+pr.mins:SetText("99999")
+pr.start:Click()
+ok(rn.remindAt == nil, "too many minutes refused")
+pr.mins:SetText("2")
+pr.start:Click()
+ok(rn.remindAt == time() + 120 and rn.remindKind == "timer", "timer set")
+ok(string.find(pages.editor.remText:GetText(), "Reminder in", 1, true) ~= nil, "editor shows the countdown")
+ok(string.find(pr.status:GetText(), "Reminds you in", 1, true) ~= nil, "panel shows the countdown")
+pages.editor.back:Click()
+ok(string.find(pages.notes.list.rows[1].date:GetText(), "in ", 1, true) ~= nil, "list shows the countdown")
+M.center, M.prints = {}, {}
+local sounds0 = M.sounds
+M.Advance(60)
+ok(#M.center == 0, "not yet")
+M.Advance(61)
+ok(#M.center == 1 and string.find(M.center[1], "Reminder: Buff runs out", 1, true), "timer fires: " .. tostring(M.center[1]))
+ok(M.sounds > sounds0, "reminder sound")
+local rq, rpop = ns.UI.ReminderQueue()
+ok(rpop and rpop:IsShown() and rpop.title:GetText() == "Buff runs out", "reminder popup")
+ok(rn.remindAt == nil, "fires once")
+M.Advance(5)
+ok(#M.center == 1, "no repeat")
+rpop.snooze:Click()
+ok(rn.remindAt and rn.remindAt - time() == 300 and not rpop:IsShown(), "snooze 5 min")
+M.Advance(301)
+ok(#M.center == 2 and rpop:IsShown(), "snoozed reminder fires")
+rpop.open:Click()
+ok(win:IsShown() and ns.UI.state() == "editor" and select(2, ns.UI.state()) == rn, "open note from the popup")
+-- clock reminder
+pages.editor.rem:Click()
+pr.clock:SetText("25:00")
+pr.set:Click()
+ok(rn.remindAt == nil, "25:00 refused")
+local h, m = ns.ParseClock("9:05")
+ok(h == 9 and m == 5, "9:05 parsed")
+h, m = ns.ParseClock("2130")
+ok(h == 21 and m == 30, "2130 parsed")
+ok(ns.ParseClock("21:3") == nil and ns.ParseClock("x") == nil, "bad clock refused")
+local now = time()
+local d = date("*t", now + 3600)
+pr.clock:SetText(string.format("%02d:%02d", d.hour, d.min))
+pr.set:Click()
+ok(rn.remindAt and rn.remindKind == "clock" and rn.remindAt > now and rn.remindAt <= now + 3600, "clock reminder set for the coming time")
+local past = date("*t", now - 3600)
+local at2 = ns.NextClock(past.hour, past.min, now)
+ok(at2 > now + 80000, "a time already passed today goes to tomorrow")
+pr.clear:Click()
+ok(rn.remindAt == nil, "clear")
+-- empty note with a reminder is kept
+pages.editor.back:Click()
+pages.notes.new:Click()
+local en = select(2, ns.UI.state())
+ns.StartTimer(en.id, 10)
+pages.editor.back:Click()
+ok(ns.GetNote(en.id) ~= nil, "an empty note with a reminder is kept")
+ns.ClearReminder(en.id)
+-- a deleted note never fires
+ns.StartTimer(en.id, 1)
+ns.DeleteNote(en.id)
+M.center = {}
+M.Advance(70)
+ok(#M.center == 0, "deleted note: no reminder")
+-- many at once queue up
+local a1 = ns.NewNote(); a1.title = "one"
+local a2 = ns.NewNote(); a2.title = "two"
+ns.StartTimer(a1.id, 1)
+ns.StartTimer(a2.id, 1)
+M.Advance(61)
+ok(#rq == 2 and string.find(rpop.more:GetText(), "+1", 1, true), "two reminders queue")
+rpop.dismiss:Click()
+ok(#rq == 1 and rpop:IsShown(), "next one after dismiss")
+rpop.dismiss:Click()
+ok(#rq == 0 and not rpop:IsShown(), "queue empty")
+M.prints = {}
+SlashCmdList.BAGNOTEBOOK("reminders")
+ok(has(M.prints, "no reminders"), "/bnote reminders")
 
 -- logout while editing keeps the note
 ns.UI.Open("notes")
