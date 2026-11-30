@@ -174,6 +174,7 @@ function Obj:HasFocus() return self.focus end
 function Obj:SetTextColor(r, g, b, a) self.color = { r, g, b, a } end
 function Obj:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function Obj:SetTexture(t) self.texture = t end
+function Obj:SetVertexColor(r, g, b, a) self.vcolor = { r, g, b, a } end
 function Obj:RegisterEvent(e)
     if not M.KNOWN_EVENTS[e] then
         error("Attempt to register unknown event \"" .. e .. "\"")
