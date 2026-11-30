@@ -56,7 +56,9 @@ ok(db.notes[2].remindAt == nil, "junk reminder dropped")
 ok(db.chars[5] == nil, "junk character key dropped")
 
 M.Event("PLAYER_LOGIN")
-local items = ns.char.items
+local items = ns.Items()
+ok(#ns.char.profiles == 1 and ns.Profile().name == "Default", "old single list becomes the Default list")
+ok(ns.char.items == nil, "old field removed")
 ok(#items == 2, "items: duplicate and invalid removed (got " .. #items .. ")")
 ok(items[1].need == 1, "need clamped to 1")
 ok(items[2].id == 118 and items[2].need == 2, "string id and fractional need fixed")
@@ -366,7 +368,7 @@ M.prints = {}
 SlashCmdList.BAGNOTEBOOK("check")
 ok(has(M.prints, "missing"), "/bnote check lists what is missing")
 -- everything packed
-for _, it in ipairs(ns.char.items) do M.SetBag(3, it.id % 16 + 1, it.id, 99) end
+for _, it in ipairs(ns.Items()) do M.SetBag(3, it.id % 16 + 1, it.id, 99) end
 M.Event("BAG_UPDATE_DELAYED")
 M.Advance(0.5)
 M.prints = {}
@@ -424,7 +426,8 @@ ok(ns.FindItem(777).name == "Late Item", "name filled in when it arrives")
 
 -- list limit
 for i = 1, 200 do ns.AddItem(50000 + i) end
-ok(#ns.char.items == ns.MAX_ITEMS, "item limit enforced")
+ok(#ns.Items() == ns.MAX_ITEMS, "item limit enforced")
+for i = 1, 200 do ns.RemoveItem(50000 + i) end
 
 -- hover panel + coloured ring
 ns.SetNeed(6948, 500)
@@ -540,6 +543,188 @@ ok(#rq == 0 and not rpop:IsShown(), "queue empty")
 M.prints = {}
 SlashCmdList.BAGNOTEBOOK("reminders")
 ok(has(M.prints, "no reminders"), "/bnote reminders")
+
+-- ------------------------------------------------------- lists (profiles)
+local realCount2 = LEGACY and GetItemCount or C_Item.GetItemCount
+local fake = {}
+local function setcount(id, n) fake[id] = n end
+local cnt = function(id) return fake[id] or 0 end
+if LEGACY then GetItemCount = cnt else C_Item.GetItemCount = cnt end
+for _, it in ipairs(ns.Items()) do fake[it.id] = 999 end
+ns.UI.Open("bag")
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#ns.missing == 0, "all packed before the list tests")
+pages.bag.prof:Click()
+local pp = pages.bag.profPanel
+ok(pp:IsShown(), "lists panel opens")
+pp.name:SetText("   ")
+pp.new:Click()
+ok(#ns.char.profiles == 1 and string.find(pp.status:GetText(), "name", 1, true), "empty list name refused")
+pp.name:SetText("Raid|;:,")
+pp.new:Click()
+ok(#ns.char.profiles == 2 and ns.Profile().name == "Raid" and ns.char.current == 2, "new list made, cleaned, selected")
+pp.name:SetText("raid")
+pp.new:Click()
+ok(ns.Profile().name == "raid 2", "names stay unique (any case)")
+ns.RenameProfile(3, "Fishing")
+ok(ns.Profile().name == "Fishing", "rename")
+ok(#ns.Items() == 0 and pages.bag.list.empty:IsShown(), "a new list starts empty")
+ns.AddItem(6256) -- fishing pole, not in the bags
+ok(#ns.missing == 1 and btn.warn, "missing on an active list warns (red ring)")
+-- the same item on two lists counts once with the bigger amount
+ns.SelectProfile(2)
+ns.AddItem(118, 3)
+ns.SelectProfile(3)
+ns.AddItem(118, 8)
+setcount(118, 5)
+ns.Recount("silent")
+local e118
+for _, e in ipairs(ns.missing) do if e.id == 118 then e118 = e end end
+ok(e118 and e118.need == 8, "shared item: biggest amount wins")
+-- quiet: counted, never warns
+ns.SetProfileState(3, "quiet")
+ok(ns.ProfileState(ns.char.profiles[3]) == "quiet", "quiet state")
+local miss6256 = false
+for _, e in ipairs(ns.missing) do if e.id == 6256 then miss6256 = true end end
+ok(not miss6256, "quiet list does not warn")
+local on6256 = false
+for _, e in ipairs(ns.missingOn) do if e.id == 6256 then on6256 = true end end
+ok(on6256, "quiet list still shows in the hover panel / Check now")
+e118 = nil
+for _, e in ipairs(ns.missing) do if e.id == 118 then e118 = e end end
+ok(e118 == nil, "quiet list's bigger amount does not nag (have 5, active lists need 3)")
+setcount(118, 5) -- the Default list needs 5 of these too
+ns.Recount("silent")
+ok(#ns.missing == 0 and not btn.warn, "nothing nagging: ring back to normal")
+btn:Fire("OnEnter")
+ok(string.find(BagNotebookPeek.title:GetText(), "quiet", 1, true) ~= nil, "hover panel says the missing ones are on quiet lists")
+btn:Fire("OnLeave")
+M.center = {}
+M.Advance(10)
+M.Event("READY_CHECK")
+ok(#M.center == 0, "quiet list: no ready check alert")
+M.prints = {}
+pages.bag.check:Click()
+ok(has(M.prints, "missing"), "Check now includes quiet lists")
+-- off: ignored completely
+ns.SetProfileState(3, "off")
+ok(#ns.missingOn == 0, "off list is ignored")
+-- cycling from the bag page button
+ns.SelectProfile(3)
+pages.bag.state:Click()
+ok(ns.ProfileState(ns.Profile()) == "active", "off -> active")
+pages.bag.state:Click()
+ok(ns.ProfileState(ns.Profile()) == "quiet", "active -> quiet")
+-- drop alert only for active lists
+ns.SetProfileState(3, "quiet")
+setcount(118, 5)
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+M.center = {}
+setcount(6256, 0)
+M.Event("BAG_UPDATE_DELAYED")
+M.Advance(0.5)
+ok(#M.center == 0, "item on a quiet list runs out: no alert")
+-- delete
+ns.UI.ToggleProfiles(true)
+ok(pp:IsShown(), "lists panel again")
+ns.SelectProfile(3)
+pp.del:Click()
+ok(#M.popups == 1 and M.popups[1].name == "BAGNOTEBOOK_DELETE_LIST", "deleting a list with items asks first")
+M.AcceptPopup()
+ok(#ns.char.profiles == 2 and ns.char.current == 2, "deleted, selection moved")
+ns.DeleteProfile(2)
+local ok1, err1 = ns.DeleteProfile(1)
+ok(ok1 == false and err1, "the last list can not be deleted")
+for i = 1, 25 do ns.NewProfile("P" .. i) end
+ok(#ns.char.profiles == ns.MAX_PROFILES, "list limit")
+while #ns.char.profiles > 1 do ns.DeleteProfile(#ns.char.profiles) end
+ns.SelectProfile(1)
+
+-- ------------------------------------------------------------ sharing
+pages.bag.shareBtn:Click()
+local sp = pages.bag.sharePanel
+ok(sp:IsShown() and not pp:IsShown(), "share panel opens, lists panel closes")
+ok(sp.chats[1].disabled == true, "party disabled when not in a group")
+sp.chats[1]:Click()
+ok(#M.chat == 0, "nothing sent to a party you are not in")
+ok(ns.Share(ns.Profile(), "PARTY") == false, "party share refused outside a group")
+M.group = true
+UI_SHARE_REFRESH = ns.UI.RefreshShare()
+ok(not sp.chats[1].disabled, "party enabled in a group")
+M.chat, M.addon = {}, {}
+sp.chats[1]:Click()
+ok(#M.chat == 1 and M.chat[1].chat == "PARTY" and string.find(M.chat[1].text, "[Bag Notebook] Default", 1, true), "header line sent at once")
+M.Advance(5)
+ok(#M.chat >= 2 and string.find(M.chat[2].text, "|Hitem:", 1, true), "items sent as real item links")
+ok(#M.addon >= 1 and M.addon[1].prefix == "BagNotebook", "importable data sent")
+for _, m in ipairs(M.chat) do ok(#m.text <= 255, "chat line within 255") end
+-- whisper checks
+sp.who:SetText("")
+sp.whisper:Click()
+ok(string.find(sp.status:GetText(), "name", 1, true), "whisper needs a name")
+sp.who:SetText("Tester")
+sp.whisper:Click()
+ok(string.find(sp.status:GetText(), "you", 1, true), "can not whisper yourself")
+M.targetName, M.targetRealm = "Friend", "OtherRealm"
+sp.target:Click()
+ok(sp.who:GetText() == "Friend-OtherRealm", "Target fills the name")
+M.chat, M.addon = {}, {}
+sp.whisper:Click()
+M.Advance(5)
+ok(#M.chat >= 2 and M.chat[1].chat == "WHISPER" and M.chat[1].target == "Friend-OtherRealm", "whisper share")
+-- data off: chat only
+ns.db.opts.shareData = false
+M.chat, M.addon = {}, {}
+ns.Share(ns.Profile(), "PARTY")
+M.Advance(5)
+ok(#M.addon == 0 and #M.chat >= 2, "chat links only when data is off")
+ns.db.opts.shareData = true
+-- a big list splits into many lines and parts
+for i = 1, 60 do M.items[60000 + i] = { name = "Very Long Item Name Number " .. i, quality = 2 } ns.AddItem(60000 + i, i) end
+M.chat, M.addon = {}, {}
+ns.Share(ns.Profile(), "GUILD")
+ok(#M.chat == 0, "guild refused when not in a guild")
+M.guild = true
+ns.Share(ns.Profile(), "GUILD")
+M.Advance(30)
+ok(#M.chat >= 3 and #M.chat <= 10, "long list split into lines (" .. #M.chat .. ")")
+ok(#M.addon >= 2, "data split into parts (" .. #M.addon .. ")")
+-- receiving: feed the parts back as if a friend sent them
+local sent = {}
+for _, m in ipairs(M.addon) do sent[#sent + 1] = m.text end
+M.popups = {}
+for i = #sent, 1, -1 do M.Event("CHAT_MSG_ADDON", "BagNotebook", sent[i], "GUILD", "Friend-OtherRealm") end
+ok(#M.popups == 1 and M.popups[1].name == "BAGNOTEBOOK_IMPORT", "parts in any order: import offer")
+local before = #ns.char.profiles
+M.AcceptPopup()
+ok(#ns.char.profiles == before + 1 and string.find(ns.Profile().name, "Friend", 1, true), "imported as a new list: " .. ns.Profile().name)
+ok(#ns.Items() == #ns.char.profiles[1].items, "all items imported")
+ok(ns.Items()[5].need == ns.char.profiles[1].items[5].need, "amounts imported")
+-- my own echo, junk and spam are ignored
+M.popups = {}
+for _, t in ipairs(sent) do M.Event("CHAT_MSG_ADDON", "BagNotebook", t, "GUILD", "Tester-Realm") end
+ok(#M.popups == 0, "own share ignored")
+for _, t in ipairs(sent) do M.Event("CHAT_MSG_ADDON", "BagNotebook", t, "GUILD", "Friend-OtherRealm") end
+ok(#M.popups == 0, "same sender within 10 s ignored")
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "1/1/1/9;x;1:1", "GUILD", "Other")
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "garbage", "GUILD", "Other")
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "5/1/99/1;x;1:1", "GUILD", "Other")
+M.Event("CHAT_MSG_ADDON", "OtherAddon", "1/1/1/1;x;1:1", "GUILD", "Other")
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "7/1/1/1;bad|name;abc", "GUILD", "Other")
+ok(#M.popups == 0, "junk, wrong version and other prefixes ignored")
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "8/1/1/1;Hacked|cff;6948:99999,0:5,6948:2", "WHISPER", "Other")
+ok(#M.popups == 1, "a valid small share from someone else")
+local offer = M.popups[1].data
+ok(offer.name == "Hackedcff" and #offer.items == 1 and offer.items[1].need == ns.MAX_NEED, "names cleaned, bad ids and duplicates dropped, amounts clamped")
+M.popups = {}
+ns.db.opts.acceptShares = false
+M.Event("CHAT_MSG_ADDON", "BagNotebook", "9/1/1/1;x;6948:1", "WHISPER", "Third")
+ok(#M.popups == 0, "shares ignored when turned off")
+ns.db.opts.acceptShares = true
+ok(M.prefixes["BagNotebook"], "addon prefix registered")
+if LEGACY then GetItemCount = realCount2 else C_Item.GetItemCount = realCount2 end
 
 -- logout while editing keeps the note
 ns.UI.Open("notes")
