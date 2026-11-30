@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+- Minimap button (as well as the floating one): same red ring, badge and hover panel; drag it
+  around the minimap's edge (round or square minimap). Settings: Show the minimap button,
+  `/bnote minimap`. Lock now locks both buttons.
+- Fix: deleting a list from the confirm popup always deletes the list it asked about.
+- Fix: the two share options redraw at once when clicked.
+- Fix: Party / Raid / Guild share buttons follow the group and guild while the panel is open.
+- The version moved to the gear's tooltip (room for the new setting).
+
 ## 1.2.0
 - Lists (profiles): as many bag lists as you need (up to 20 per character), each Active
   (counted, warns you), Quiet (counted, never warns: no alerts, no red ring) or Off (ignored).

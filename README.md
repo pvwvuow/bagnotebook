@@ -28,13 +28,16 @@ its own switch under the gear (Settings).
 Only the bags count, unless you turn on **Count items in my bank too**. The list is
 per character, notes are shared by all characters on the account.
 
-## Button and commands
+## Buttons and commands
 
-Click: open / close. Right-click: settings. Drag: move (lock it in Settings).
+There are two buttons, each can be hidden in Settings: the **floating button** (put it
+anywhere) and the **minimap button** (on the minimap's edge). Both turn red when something
+is missing and show the hover panel.
+Click: open / close. Right-click: settings. Drag: move (lock them in Settings).
 The game's addon menu works too, if your client has it.
 
 `/bnote` open or close, `/bnote notes`, `/bnote bag`, `/bnote check`,
-`/bnote button` (show/hide the button), `/bnote lock`, `/bnote unlock`,
+`/bnote button` (show/hide the floating button), `/bnote minimap`, `/bnote lock`, `/bnote unlock`,
 `/bnote reset` (button and window back in the middle), `/bnote reminders`, `/bnote errors`.
 
 ## Files
