@@ -1,14 +1,10 @@
-# COPY of .github/workflows/release.yml (the owner pastes it once into
-# .github/workflows/release.yml on GitHub).
+# COPY of .github/workflows/release.yml (the owner pastes it into GitHub).
+# All the logic lives in ci/test.sh and ci/release.py, so this file should never
+# need to change again.
 #
-# What it does: every time BagNotebook.toc changes on main with a NEW
-# "## Version:", it runs the tests (current and old game API), tags the
-# version, builds the zip (.pkgmeta) and uploads it to CurseForge for every
-# game version in "## Interface:". A version with -beta or -alpha in it is
-# uploaded as Beta / Alpha, anything else as Release.
-#
-# Needs: secret CF_API_KEY (CurseForge API token) and
-# "## X-Curse-Project-ID:" in BagNotebook.toc.
+# Runs when BagNotebook.toc changes on main (a new ## Version:) or by hand
+# (Actions > release > Run workflow): tests, then build + CurseForge upload for
+# every game in ## Interface:, then the GitHub release. Needs secret CF_API_KEY.
 name: release
 on:
   push:
@@ -21,42 +17,18 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: lua
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1
-      - name: tests (current API)
-        run: lua5.1 tests/run.lua ./
-      - name: tests (old API)
-        run: lua5.1 -e "LEGACY=true" tests/run.lua ./
   release:
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: tag the version
-        id: tag
-        run: |
-          v=$(sed -n 's/^## Version: *//p' BagNotebook.toc | tr -d '\r ')
-          if [ -z "$v" ]; then echo "no ## Version: in the TOC"; exit 1; fi
-          if ! grep -q '^## X-Curse-Project-ID: *[0-9]' BagNotebook.toc; then
-            echo "no ## X-Curse-Project-ID: in the TOC"; exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/$v" >/dev/null; then
-            echo "version $v is already released: nothing to do"
-            echo "skip=1" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git tag "$v"
-          git push origin "$v"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: lua
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1
+      - name: tests
+        run: sh ci/test.sh
       - name: build and upload
-        if: steps.tag.outputs.skip != '1'
-        uses: BigWigsMods/packager@v2
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
-          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/release.py
