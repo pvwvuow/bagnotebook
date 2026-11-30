@@ -36,6 +36,9 @@ local OPTS = {
     bank = false, -- count the bank as well as the bags
     shareData = true, -- a share also sends data another Bag Notebook can import
     acceptShares = true, -- ask me when someone shares a list with me
+    lowBadge = true, -- orange counter on the buttons for items that are getting low
+    lowChat = false, -- a chat line when an item gets low (off: no noise at all)
+    lowSound = false, -- a soft click when an item gets low
 }
 ns.OPT_DEFAULTS = OPTS
 
@@ -399,6 +402,10 @@ local function clean_items(list)
                 need = num(it.need, 1, 1, ns.MAX_NEED, true),
                 name = (type(it.name) == "string" and it.name ~= "") and ns.Cut(it.name, 160) or nil,
             }
+            local low = num(it.low, 0, 0, ns.MAX_NEED, true)
+            if low > 0 then
+                items[#items].low = low
+            end
         end
     end
     return items
@@ -1100,8 +1107,32 @@ function ns.SetNeed(id, need)
     return true
 end
 
+-- early (orange) warning: turns orange when you have this many or fewer
+-- (but still at least what you need). 0 = off.
+function ns.SetLow(id, low)
+    local it = ns.FindItem(id)
+    if not it then
+        return false
+    end
+    local v = num(low, it.low or 0, 0, ns.MAX_NEED, true)
+    if v == (it.low or 0) then
+        return false
+    end
+    it.low = v > 0 and v or nil
+    ns.Recount("silent")
+    ns.Fire("items")
+    return true
+end
+
+-- "low" means: not missing, but at or under the early-warning amount
+function ns.IsLow(it, have)
+    have = have or ns.counts[it.id] or 0
+    return (it.low or 0) > 0 and have >= it.need and have <= it.low
+end
+
 -- -------------------------------------------------------------- bag check
 local wasMissing = {}
+local wasLow = {}
 local alertReady = false -- false while loading: counts are not trusted yet
 local combatQueue = nil -- itemID set waiting for the end of combat
 local lastAlert = {}
@@ -1124,12 +1155,15 @@ ns.InCombat = in_combat
 -- mode "bags": the bags changed, a newly missing item may alert.
 -- anything else only refreshes (a list edit must never alert).
 ns.missingOn = {}
+ns.low = {}
+ns.lowOn = {}
 function ns.Recount(mode)
     if not ns.char then
         return {}
     end
     local cur = ns.Profile()
     local ids, order, needNag, needOn, first = {}, {}, {}, {}, {}
+    local lowNag, lowOn = {}, {}
     for _, pf in ipairs(ns.char.profiles) do
         if pf.on or pf == cur then
             for _, it in ipairs(pf.items) do
@@ -1140,8 +1174,15 @@ function ns.Recount(mode)
                 first[it.id] = first[it.id] or it
                 if pf.on then
                     needOn[it.id] = math.max(needOn[it.id] or 0, it.need)
+                    local low = it.low or 0
+                    if low > 0 then
+                        lowOn[it.id] = math.max(lowOn[it.id] or 0, low)
+                    end
                     if pf.alerts then
                         needNag[it.id] = math.max(needNag[it.id] or 0, it.need)
+                        if low > 0 then
+                            lowNag[it.id] = math.max(lowNag[it.id] or 0, low)
+                        end
                     end
                 end
             end
@@ -1151,9 +1192,21 @@ function ns.Recount(mode)
         ns.counts[id] = ns.Count(id)
     end
     local list, listOn, newly, now = {}, {}, {}, {}
+    local low, lowList, lowNew, lowNow = {}, {}, {}, {}
     for _, id in ipairs(order) do
         local have = ns.counts[id]
         local src = first[id]
+        if lowOn[id] and have >= needOn[id] and have <= lowOn[id] then
+            lowList[#lowList + 1] = { id = id, need = needOn[id], low = lowOn[id], name = src.name, src = src }
+        end
+        if lowNag[id] and have >= needNag[id] and have <= lowNag[id] then
+            local e = { id = id, need = needNag[id], low = lowNag[id], name = src.name, src = src }
+            low[#low + 1] = e
+            lowNow[id] = true
+            if not wasLow[id] then
+                lowNew[#lowNew + 1] = e
+            end
+        end
         if needOn[id] and have < needOn[id] then
             listOn[#listOn + 1] = { id = id, need = needOn[id], name = src.name, src = src }
         end
@@ -1167,11 +1220,17 @@ function ns.Recount(mode)
         end
     end
     wasMissing = now
+    wasLow = lowNow
     ns.missing = list
     ns.missingOn = listOn
+    ns.low = low
+    ns.lowOn = lowList
     ns.Fire("counts")
     if mode == "bags" and alertReady and #newly > 0 and ns.db.opts.onDrop then
         ns.Alert("drop", newly)
+    end
+    if mode == "bags" and alertReady and #lowNew > 0 then
+        ns.LowAlert(lowNew)
     end
     return list
 end
@@ -1190,6 +1249,27 @@ function ns.OnItemCount()
         end
     end
     return n
+end
+
+-- quiet by design: nothing at all unless the player turned chat or sound on
+function ns.LowAlert(list)
+    local o = ns.db.opts
+    if o.lowChat then
+        local parts = {}
+        for i, it in ipairs(list) do
+            if i > 6 then
+                parts[#parts + 1] = "+" .. ns.N(#list - 6) .. " more"
+                break
+            end
+            local name, link = ns.ItemName(it)
+            parts[#parts + 1] = (link or name) .. " " .. ns.N(ns.counts[it.id] or 0) .. " left"
+        end
+        ns.Print("|cffff9a1egetting low:|r " .. table.concat(parts, ", "))
+    end
+    if o.lowSound and type(PlaySound) == "function" then
+        local id = (SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+        pcall(PlaySound, id)
+    end
 end
 
 function ns.CenterMessage(text)
@@ -1617,7 +1697,7 @@ local transfer = 0
 function ns.SharePayload(pf)
     local parts = {}
     for _, it in ipairs(pf.items) do
-        parts[#parts + 1] = ns.N(it.id) .. ":" .. ns.N(it.need)
+        parts[#parts + 1] = ns.N(it.id) .. ":" .. ns.N(it.need) .. ((it.low or 0) > 0 and (":" .. ns.N(it.low)) or "")
     end
     local data = "1;" .. pf.name .. ";" .. table.concat(parts, ",")
     local chunks = {}
@@ -1692,11 +1772,17 @@ function ns.ReadShare(payload, sender)
         name = "Shared list"
     end
     local items, seen = {}, {}
-    for id, need in string.gmatch(list, "(%d+):(%d+)") do
+    -- "<id>:<need>" or "<id>:<need>:<low>" (older versions ignore the low part)
+    for id, need, low in string.gmatch(list, "(%d+):(%d+):?(%d*)") do
         id = valid_id(id)
         if id and not seen[id] and #items < ns.MAX_ITEMS then
             seen[id] = true
-            items[#items + 1] = { id = id, need = num(need, 1, 1, ns.MAX_NEED, true) }
+            local e = { id = id, need = num(need, 1, 1, ns.MAX_NEED, true) }
+            local l = num(tonumber(low), 0, 0, ns.MAX_NEED, true)
+            if l > 0 then
+                e.low = l
+            end
+            items[#items + 1] = e
         end
     end
     if #items == 0 then
