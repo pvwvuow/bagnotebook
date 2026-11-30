@@ -299,6 +299,8 @@ function ns.InitDB()
     db.ui = {
         locked = bool(ui.locked, false),
         hidden = bool(ui.hidden, false),
+        minimap = bool(ui.minimap, true),
+        mmAngle = num(ui.mmAngle, 200, -100000, 100000) % 360,
         scale = num(ui.scale, 1.2, 0.6, 2),
         tab = (ui.tab == "bag") and "bag" or "notes",
         button = pos(ui.button),
@@ -1475,6 +1477,15 @@ ns.OnEvent("GET_ITEM_INFO_RECEIVED", function(itemID, success)
     end)
 end)
 
+-- group / guild changes (old and new event names; unknown ones are skipped)
+for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE" }) do
+    ns.OnEvent(e, function()
+        ns.Debounce("roster", 0.3, function()
+            ns.Fire("roster")
+        end)
+    end)
+end
+
 ns.OnEvent("PLAYER_LOGOUT", function()
     ns.Fire("logout")
 end)
@@ -1762,6 +1773,7 @@ local HELP = {
     "|cffffffff/bnote notes|r, |cffffffff/bnote bag|r  open a tab",
     "|cffffffff/bnote check|r  check your bags now",
     "|cffffffff/bnote button|r  show or hide the floating button",
+    "|cffffffff/bnote minimap|r  show or hide the minimap button",
     "|cffffffff/bnote lock|r, |cffffffff/bnote unlock|r  lock the floating button",
     "|cffffffff/bnote reset|r  put the button and the window back in the middle",
     "|cffffffff/bnote reminders|r  list the reminders that are set",
@@ -1792,13 +1804,19 @@ function ns.Slash(msg)
         ns.db.ui.hidden = not ns.db.ui.hidden
         ns.Fire("options")
         ns.Print(ns.db.ui.hidden and "button hidden. |cffffffff/bnote button|r shows it again." or "button shown.")
+    elseif cmd == "minimap" or cmd == "mm" then
+        ns.db.ui.minimap = not ns.db.ui.minimap
+        ns.Fire("options")
+        ns.Print(ns.db.ui.minimap and "minimap button shown." or "minimap button hidden. |cffffffff/bnote minimap|r shows it again.")
     elseif cmd == "lock" or cmd == "unlock" then
         ns.db.ui.locked = (cmd == "lock")
         ns.Fire("options")
-        ns.Print(ns.db.ui.locked and "button locked." or "button unlocked: drag it where you like.")
+        ns.Print(ns.db.ui.locked and "buttons locked." or "buttons unlocked: drag them where you like.")
     elseif cmd == "reset" then
         ns.db.ui.button, ns.db.ui.window = nil, nil
         ns.db.ui.hidden = false
+        ns.db.ui.minimap = true
+        ns.db.ui.mmAngle = 200
         ns.Fire("options")
         ns.Print("button and window are back in the middle of the screen.")
     elseif cmd == "reminders" or cmd == "timers" then
