@@ -19,6 +19,8 @@ ns.MAX_BODY_BYTES = 60000 -- what is kept from old or hand-edited saved data
 ns.MAX_ITEMS = 100
 ns.MAX_NEED = 9999
 ns.MAX_TIMER_MIN = 10080 -- a timer can run up to 7 days
+ns.MAX_PROFILES = 20
+ns.MAX_PROFILE_NAME = 24
 local DB_VERSION = 1
 
 local OPTS = {
@@ -32,6 +34,8 @@ local OPTS = {
     center = true,
     chat = true,
     bank = false, -- count the bank as well as the bags
+    shareData = true, -- a share also sends data another Bag Notebook can import
+    acceptShares = true, -- ask me when someone shares a list with me
 }
 ns.OPT_DEFAULTS = OPTS
 
@@ -371,6 +375,56 @@ function ns.CharKey()
     return name .. "-" .. realm
 end
 
+-- a profile (list) name: no control characters and none of ; : , | (they are
+-- the share format's separators), at most 24 bytes
+function ns.CleanName(v)
+    local s = ns.Trim(type(v) == "string" and v or "")
+    s = string.gsub(s, "[%c;:,|]", "")
+    return ns.Trim(ns.Cut(ns.Trim(s), ns.MAX_PROFILE_NAME))
+end
+
+local function clean_items(list)
+    local items, seen = {}, {}
+    if type(list) ~= "table" then
+        return items
+    end
+    for _, it in ipairs(entries(list)) do
+        local id = valid_id(it.id)
+        if id and not seen[id] and #items < ns.MAX_ITEMS then
+            seen[id] = true
+            items[#items + 1] = {
+                id = id,
+                need = num(it.need, 1, 1, ns.MAX_NEED, true),
+                name = (type(it.name) == "string" and it.name ~= "") and ns.Cut(it.name, 160) or nil,
+            }
+        end
+    end
+    return items
+end
+
+-- a name no other profile has (any case); "Raid" -> "Raid 2" -> "Raid 3"
+function ns.UniqueName(name, except)
+    name = ns.CleanName(name)
+    if name == "" then
+        name = "List"
+    end
+    local function taken(n)
+        for _, pf in ipairs((ns.char and ns.char.profiles) or {}) do
+            if pf ~= except and string.lower(pf.name) == string.lower(n) then
+                return true
+            end
+        end
+        return false
+    end
+    local out, i = name, 2
+    while taken(out) do
+        local suffix = " " .. i
+        out = ns.Trim(ns.Cut(name, ns.MAX_PROFILE_NAME - #suffix)) .. suffix
+        i = i + 1
+    end
+    return out
+end
+
 function ns.InitChar()
     if not ns.db then
         ns.InitDB()
@@ -380,25 +434,150 @@ function ns.InitChar()
     if type(c) ~= "table" then
         c = {}
     end
-    local items, seen = {}, {}
-    if type(c.items) == "table" then
-        for _, it in ipairs(entries(c.items)) do
-            local id = valid_id(it.id)
-            if id and not seen[id] and #items < ns.MAX_ITEMS then
-                seen[id] = true
-                items[#items + 1] = {
-                    id = id,
-                    need = num(it.need, 1, 1, ns.MAX_NEED, true),
-                    name = (type(it.name) == "string" and it.name ~= "") and ns.Cut(it.name, 160) or nil,
-                }
+    local old = c.profiles
+    c.profiles = {}
+    ns.char = c
+    ns.charKey = key
+    local function add(name, on, alerts, items)
+        local pf = { name = "", on = bool(on, true), alerts = bool(alerts, true), items = clean_items(items) }
+        pf.name = ns.UniqueName(name, pf)
+        table.insert(c.profiles, pf)
+    end
+    if type(old) == "table" then
+        for _, pf in ipairs(entries(old)) do
+            if #c.profiles < ns.MAX_PROFILES then
+                add(pf.name, pf.on, pf.alerts, pf.items)
             end
         end
     end
-    c.items = items
+    if #c.profiles == 0 then
+        -- first run, or saved data from 1.0/1.1 (one list in c.items)
+        add("Default", true, true, c.items)
+    end
+    c.items = nil
+    c.current = num(c.current, 1, 1, #c.profiles, true)
     ns.db.chars[key] = c
-    ns.char = c
-    ns.charKey = key
     return c
+end
+
+-- ------------------------------------------------------------------ profiles
+-- state: "active" (counted, warns you), "quiet" (counted, never warns),
+-- "off" (ignored completely)
+function ns.Profile()
+    return ns.char and ns.char.profiles[ns.char.current]
+end
+
+function ns.Items()
+    local pf = ns.Profile()
+    return pf and pf.items or {}
+end
+
+function ns.ProfileState(pf)
+    if not pf.on then
+        return "off"
+    end
+    return pf.alerts and "active" or "quiet"
+end
+
+function ns.SetProfileState(i, state)
+    local pf = ns.char.profiles[i]
+    if not pf then
+        return false
+    end
+    pf.on = state ~= "off"
+    pf.alerts = state == "active"
+    ns.Recount("silent")
+    ns.Fire("profiles")
+    return true
+end
+
+function ns.CycleProfileState(i)
+    local pf = ns.char.profiles[i]
+    if not pf then
+        return false
+    end
+    local nxt = { active = "quiet", quiet = "off", off = "active" }
+    return ns.SetProfileState(i, nxt[ns.ProfileState(pf)])
+end
+
+function ns.SelectProfile(i)
+    i = tonumber(i)
+    if not i or not ns.char.profiles[i] then
+        return false
+    end
+    ns.char.current = i
+    ns.Recount("silent")
+    ns.Fire("profiles")
+    ns.Fire("items")
+    return true
+end
+
+local function name_error(name)
+    if ns.CleanName(name) == "" then
+        return "Type a name for the list first."
+    end
+    return nil
+end
+
+function ns.NewProfile(name)
+    local err = name_error(name)
+    if err then
+        return false, err
+    end
+    if #ns.char.profiles >= ns.MAX_PROFILES then
+        return false, "You have " .. ns.MAX_PROFILES .. " lists, the most it can keep."
+    end
+    local pf = { name = "", on = true, alerts = true, items = {} }
+    pf.name = ns.UniqueName(name, pf)
+    table.insert(ns.char.profiles, pf)
+    ns.SelectProfile(#ns.char.profiles)
+    return true, nil, pf
+end
+
+function ns.RenameProfile(i, name)
+    local pf = ns.char.profiles[i]
+    if not pf then
+        return false, "That list is gone."
+    end
+    local err = name_error(name)
+    if err then
+        return false, err
+    end
+    pf.name = ns.UniqueName(name, pf)
+    ns.Fire("profiles")
+    return true
+end
+
+function ns.DeleteProfile(i)
+    local list = ns.char.profiles
+    if not list[i] then
+        return false, "That list is gone."
+    end
+    if #list <= 1 then
+        return false, "This is your only list. Make another one first."
+    end
+    table.remove(list, i)
+    if ns.char.current > #list then
+        ns.char.current = #list
+    elseif ns.char.current > i then
+        ns.char.current = ns.char.current - 1
+    end
+    ns.Recount("silent")
+    ns.Fire("profiles")
+    ns.Fire("items")
+    return true
+end
+
+-- any profile holding this item (for item names arriving from the server)
+function ns.FindAny(id)
+    for _, pf in ipairs(ns.char.profiles) do
+        for _, it in ipairs(pf.items) do
+            if it.id == id then
+                return it
+            end
+        end
+    end
+    return nil
 end
 
 -- --------------------------------------------------------------------- notes
@@ -861,7 +1040,7 @@ function ns.FindItem(id)
     if not ns.char then
         return nil
     end
-    for i, it in ipairs(ns.char.items) do
+    for i, it in ipairs(ns.Items()) do
         if it.id == id then
             return it, i
         end
@@ -881,11 +1060,12 @@ function ns.AddItem(id, need)
     if old then
         return false, "Already on your list.", old
     end
-    if #ns.char.items >= ns.MAX_ITEMS then
-        return false, "Your list is full (" .. ns.MAX_ITEMS .. " items)."
+    local items = ns.Items()
+    if #items >= ns.MAX_ITEMS then
+        return false, "This list is full (" .. ns.MAX_ITEMS .. " items)."
     end
     local it = { id = id, need = num(need, 1, 1, ns.MAX_NEED, true) }
-    table.insert(ns.char.items, it)
+    table.insert(items, it)
     ns.ItemName(it)
     ns.Recount("silent")
     ns.Fire("items")
@@ -897,7 +1077,7 @@ function ns.RemoveItem(id)
     if not i then
         return false
     end
-    table.remove(ns.char.items, i)
+    table.remove(ns.Items(), i)
     ns.Recount("silent")
     ns.Fire("items")
     return true
@@ -936,31 +1116,78 @@ local function in_combat()
 end
 ns.InCombat = in_combat
 
+-- ns.missing   = missing from ACTIVE lists (these warn: alerts, red ring, badge)
+-- ns.missingOn = missing from active + quiet lists (hover panel, Check now)
+-- the same item on two lists counts once, with the bigger amount.
 -- mode "bags": the bags changed, a newly missing item may alert.
 -- anything else only refreshes (a list edit must never alert).
+ns.missingOn = {}
 function ns.Recount(mode)
     if not ns.char then
         return {}
     end
-    local list, newly, now = {}, {}, {}
-    for _, it in ipairs(ns.char.items) do
-        local have = ns.Count(it.id)
-        ns.counts[it.id] = have
-        if have < it.need then
-            list[#list + 1] = it
-            now[it.id] = true
-            if not wasMissing[it.id] then
-                newly[#newly + 1] = it
+    local cur = ns.Profile()
+    local ids, order, needNag, needOn, first = {}, {}, {}, {}, {}
+    for _, pf in ipairs(ns.char.profiles) do
+        if pf.on or pf == cur then
+            for _, it in ipairs(pf.items) do
+                if not ids[it.id] then
+                    ids[it.id] = true
+                    order[#order + 1] = it.id
+                end
+                first[it.id] = first[it.id] or it
+                if pf.on then
+                    needOn[it.id] = math.max(needOn[it.id] or 0, it.need)
+                    if pf.alerts then
+                        needNag[it.id] = math.max(needNag[it.id] or 0, it.need)
+                    end
+                end
+            end
+        end
+    end
+    for _, id in ipairs(order) do
+        ns.counts[id] = ns.Count(id)
+    end
+    local list, listOn, newly, now = {}, {}, {}, {}
+    for _, id in ipairs(order) do
+        local have = ns.counts[id]
+        local src = first[id]
+        if needOn[id] and have < needOn[id] then
+            listOn[#listOn + 1] = { id = id, need = needOn[id], name = src.name, src = src }
+        end
+        if needNag[id] and have < needNag[id] then
+            local e = { id = id, need = needNag[id], name = src.name, src = src }
+            list[#list + 1] = e
+            now[id] = true
+            if not wasMissing[id] then
+                newly[#newly + 1] = e
             end
         end
     end
     wasMissing = now
     ns.missing = list
+    ns.missingOn = listOn
     ns.Fire("counts")
     if mode == "bags" and alertReady and #newly > 0 and ns.db.opts.onDrop then
         ns.Alert("drop", newly)
     end
     return list
+end
+
+-- items on active + quiet lists (for "is there anything to check")
+function ns.OnItemCount()
+    local seen, n = {}, 0
+    for _, pf in ipairs(ns.char.profiles) do
+        if pf.on then
+            for _, it in ipairs(pf.items) do
+                if not seen[it.id] then
+                    seen[it.id] = true
+                    n = n + 1
+                end
+            end
+        end
+    end
+    return n
 end
 
 function ns.CenterMessage(text)
@@ -1020,8 +1247,8 @@ function ns.Alert(reason, list)
         lastAlert[reason] = now
     end
     if #list == 0 then
-        if not ns.char or #ns.char.items == 0 then
-            ns.Print("your bag list is empty. Open the Bag list tab to add items.")
+        if not ns.char or ns.OnItemCount() == 0 then
+            ns.Print("nothing to check: your lists are empty or turned off.")
         else
             ns.Print("|cff55ee77everything on your list is in your bags.|r")
         end
@@ -1060,6 +1287,12 @@ function ns.Alert(reason, list)
     end
     ns.Fire("alert", reason)
     return true
+end
+
+-- "Check now": every active and quiet list, in chat
+function ns.CheckNow()
+    ns.Recount("silent")
+    return ns.Alert("manual", ns.missingOn)
 end
 
 local function instance_key()
@@ -1108,8 +1341,10 @@ ns.OnEvent("PLAYER_LOGIN", function()
     end
     ns.InitChar()
     loggedIn = true
-    for _, it in ipairs(ns.char.items) do
-        ns.ItemName(it)
+    for _, pf in ipairs(ns.char.profiles) do
+        for _, it in ipairs(pf.items) do
+            ns.ItemName(it)
+        end
     end
     ns.Recount("silent")
     ns.Fire("login")
@@ -1221,7 +1456,7 @@ ns.OnEvent("GET_ITEM_INFO_RECEIVED", function(itemID, success)
     if not itemID or not ns.char then
         return
     end
-    local it = ns.FindItem(itemID)
+    local it = ns.FindAny(itemID)
     if it then
         if success == false then
             ns.invalid[itemID] = true
@@ -1242,6 +1477,283 @@ end)
 
 ns.OnEvent("PLAYER_LOGOUT", function()
     ns.Fire("logout")
+end)
+
+-- ------------------------------------------------------------------- sharing
+-- A share sends the list to a chat (item links everyone can click) and,
+-- if wanted, the same list as addon data: another Bag Notebook asks its
+-- player whether to import it as a new list.
+local ADDON_PREFIX = "BagNotebook"
+local SHARE_CHATS = { PARTY = "party", RAID = "raid", GUILD = "guild", WHISPER = "whisper" }
+
+local function chat_send(...)
+    local f = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if type(f) == "function" then
+        return pcall(f, ...)
+    end
+    return false
+end
+
+local function addon_send(...)
+    local f = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
+    if type(f) == "function" then
+        return pcall(f, ...)
+    end
+    return false
+end
+
+do
+    local f = (C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) or RegisterAddonMessagePrefix
+    if type(f) == "function" then
+        pcall(f, ADDON_PREFIX)
+    end
+end
+
+-- the first message goes out at once (inside the click), the rest spaced out
+-- so the server never drops or throttles them
+local outq, sending = {}, false
+local function pump()
+    local m = table.remove(outq, 1)
+    if not m then
+        sending = false
+        return
+    end
+    if m.addon then
+        addon_send(ADDON_PREFIX, m.text, m.chat, m.target)
+    else
+        chat_send(m.text, m.chat, nil, m.target)
+    end
+    ns.After(m.addon and 0.2 or 0.5, pump)
+end
+local function enqueue(m)
+    outq[#outq + 1] = m
+    if not sending then
+        sending = true
+        pump()
+    end
+end
+ns.SendQueue = function()
+    return outq
+end
+
+function ns.CanShareTo(chat)
+    if chat == "PARTY" then
+        if type(IsInGroup) == "function" then
+            return IsInGroup() and true or false
+        end
+        return ((GetNumPartyMembers and GetNumPartyMembers()) or 0) > 0
+    elseif chat == "RAID" then
+        if type(IsInRaid) == "function" then
+            return IsInRaid() and true or false
+        end
+        return ((GetNumRaidMembers and GetNumRaidMembers()) or 0) > 0
+    elseif chat == "GUILD" then
+        return (IsInGuild and IsInGuild()) and true or false
+    elseif chat == "WHISPER" then
+        return true
+    end
+    return false
+end
+
+local function short_name(n)
+    if type(n) ~= "string" then
+        return "?"
+    end
+    if type(Ambiguate) == "function" then
+        local ok, v = pcall(Ambiguate, n, "none")
+        if ok and type(v) == "string" then
+            return v
+        end
+    end
+    return (string.match(n, "^([^%-]+)")) or n
+end
+ns.ShortName = short_name
+
+local function is_me(sender)
+    local me = UnitName and UnitName("player")
+    return me ~= nil and (short_name(sender) == me or sender == me)
+end
+
+-- chat lines for a list: a header and the items as links (" x5" when > 1)
+function ns.ShareLines(pf)
+    local lines = { "[Bag Notebook] " .. pf.name .. " (" .. ns.N(#pf.items) .. (#pf.items == 1 and " item):" or " items):") }
+    local cur, shown = "", 0
+    for _, it in ipairs(pf.items) do
+        local name, link = ns.ItemName(it)
+        local piece = (link or name) .. (it.need > 1 and (" x" .. ns.N(it.need)) or "")
+        if cur ~= "" and #cur + 1 + #piece > 250 then
+            if #lines >= 8 then
+                break
+            end
+            lines[#lines + 1] = cur
+            cur = ""
+        end
+        cur = (cur == "") and piece or (cur .. " " .. piece)
+        shown = shown + 1
+    end
+    if cur ~= "" then
+        lines[#lines + 1] = cur
+    end
+    if shown < #pf.items then
+        lines[#lines + 1] = "...and " .. ns.N(#pf.items - shown) .. " more"
+    end
+    return lines
+end
+
+-- addon data: "1;<name>;<id>:<need>,<id>:<need>,..." split in 200-byte parts
+-- sent as "<transfer>/<part>/<parts>/<data>"
+local transfer = 0
+function ns.SharePayload(pf)
+    local parts = {}
+    for _, it in ipairs(pf.items) do
+        parts[#parts + 1] = ns.N(it.id) .. ":" .. ns.N(it.need)
+    end
+    local data = "1;" .. pf.name .. ";" .. table.concat(parts, ",")
+    local chunks = {}
+    for i = 1, #data, 200 do
+        chunks[#chunks + 1] = string.sub(data, i, i + 199)
+    end
+    transfer = transfer + 1
+    local tid = ns.N((time() % 100000) * 10 + transfer % 10)
+    local out = {}
+    for i, c in ipairs(chunks) do
+        out[i] = tid .. "/" .. i .. "/" .. #chunks .. "/" .. c
+    end
+    return out
+end
+
+-- chat = PARTY / RAID / GUILD / WHISPER (target = player name)
+function ns.Share(pf, chat, target)
+    pf = pf or ns.Profile()
+    if not pf then
+        return false, "No list to share."
+    end
+    if #pf.items == 0 then
+        return false, "This list is empty: add items first."
+    end
+    if not SHARE_CHATS[chat] then
+        return false, "Pick where to send it."
+    end
+    if chat == "WHISPER" then
+        target = ns.Trim(target)
+        if target == "" or string.find(target, "[%s|]") or #target > 48 then
+            return false, "Type the player's name (no spaces)."
+        end
+        if is_me(target) then
+            return false, "That is you."
+        end
+    else
+        target = nil
+        if not ns.CanShareTo(chat) then
+            return false, "You are not in a " .. SHARE_CHATS[chat] .. "."
+        end
+    end
+    if #outq > 40 then
+        return false, "Still sending the last share, wait a moment."
+    end
+    local lines = ns.ShareLines(pf)
+    for _, l in ipairs(lines) do
+        enqueue({ text = l, chat = chat, target = target })
+    end
+    if ns.db.opts.shareData then
+        for _, c in ipairs(ns.SharePayload(pf)) do
+            enqueue({ text = c, chat = chat, target = target, addon = true })
+        end
+    end
+    return true, "Sent \"" .. pf.name .. "\" to " .. (target or SHARE_CHATS[chat]) .. "."
+end
+
+-- receiving
+local inbox, lastOffer = {}, {}
+function ns.ReadShare(payload, sender)
+    local ver, name, list = string.match(payload, "^(%d+);([^;]*);(.*)$")
+    if ver ~= "1" then
+        return nil
+    end
+    name = ns.CleanName(name)
+    if name == "" then
+        name = "Shared list"
+    end
+    local items, seen = {}, {}
+    for id, need in string.gmatch(list, "(%d+):(%d+)") do
+        id = valid_id(id)
+        if id and not seen[id] and #items < ns.MAX_ITEMS then
+            seen[id] = true
+            items[#items + 1] = { id = id, need = num(need, 1, 1, ns.MAX_NEED, true) }
+        end
+    end
+    if #items == 0 then
+        return nil
+    end
+    return { name = name, items = items, sender = ns.CleanName(short_name(sender)) }
+end
+
+function ns.ImportShare(offer)
+    if type(offer) ~= "table" or type(offer.items) ~= "table" then
+        return false
+    end
+    if #ns.char.profiles >= ns.MAX_PROFILES then
+        ns.Print("you have " .. ns.MAX_PROFILES .. " lists, delete one to import this.")
+        return false
+    end
+    local pf = { name = "", on = true, alerts = true, items = clean_items(offer.items) }
+    local base = offer.name
+    if offer.sender and offer.sender ~= "" then
+        base = ns.Cut(offer.name, 12) .. " " .. offer.sender
+    end
+    pf.name = ns.UniqueName(base, pf)
+    table.insert(ns.char.profiles, pf)
+    for _, it in ipairs(pf.items) do
+        ns.ItemName(it)
+    end
+    ns.SelectProfile(#ns.char.profiles)
+    ns.Print("imported the list \"" .. pf.name .. "\" (" .. ns.N(#pf.items) .. " items).")
+    return true, pf
+end
+
+ns.OnEvent("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
+    if prefix ~= ADDON_PREFIX or type(text) ~= "string" or type(sender) ~= "string" then
+        return
+    end
+    if not ns.char or not ns.db.opts.acceptShares or is_me(sender) then
+        return
+    end
+    local tid, seq, total, body = string.match(text, "^(%d+)/(%d+)/(%d+)/(.*)$")
+    seq, total = tonumber(seq), tonumber(total)
+    if not tid or not seq or not total or total < 1 or total > 12 or seq < 1 or seq > total then
+        return
+    end
+    local now = GetTime()
+    for k, b in pairs(inbox) do
+        if now - b.at > 60 then
+            inbox[k] = nil
+        end
+    end
+    local key = sender .. "#" .. tid
+    local b = inbox[key]
+    if not b then
+        b = { parts = {}, n = 0, total = total, at = now }
+        inbox[key] = b
+    end
+    if b.total ~= total or b.parts[seq] then
+        return
+    end
+    b.parts[seq] = body
+    b.n = b.n + 1
+    if b.n < total then
+        return
+    end
+    inbox[key] = nil
+    local offer = ns.ReadShare(table.concat(b.parts), sender)
+    if not offer then
+        return
+    end
+    if lastOffer[sender] and now - lastOffer[sender] < 10 then
+        return
+    end
+    lastOffer[sender] = now
+    ns.Print(offer.sender .. " shared the list \"" .. offer.name .. "\" (" .. ns.N(#offer.items) .. " items) with you.")
+    ns.Fire("shareoffer", offer)
 end)
 
 -- ------------------------------------------------------------ slash command
@@ -1275,8 +1787,7 @@ function ns.Slash(msg)
     elseif cmd == "settings" or cmd == "options" or cmd == "config" then
         UI.Open("settings")
     elseif cmd == "check" then
-        ns.Recount("silent")
-        ns.Alert("manual")
+        ns.CheckNow()
     elseif cmd == "button" then
         ns.db.ui.hidden = not ns.db.ui.hidden
         ns.Fire("options")
