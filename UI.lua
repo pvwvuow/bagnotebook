@@ -900,9 +900,31 @@ end
 UI.FinishEdit = finish_edit
 
 -- -------------------------------------------------------------- bag page
+local STATE_LABEL = { active = "Active", quiet = "Quiet", off = "Off" }
+local STATE_COLOR = { active = C.green, quiet = C.accent, off = C.muted }
+UI.STATE_LABEL = STATE_LABEL
+
 local function build_bag(p)
+    p.prof = UI.Button(p, "", CW - 72 - 62 - 8, 22, function()
+        UI.ToggleProfiles()
+    end)
+    p.prof:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    p.prof.label:SetJustifyH("LEFT")
+    p.prof.label:SetPoint("LEFT", p.prof, "LEFT", 8, 0)
+    tip(p.prof, "Lists", "Switch lists (profiles), make new ones, rename or delete them.")
+    p.state = UI.Button(p, "", 72, 22, function()
+        ns.CycleProfileState(ns.char.current)
+    end)
+    p.state:SetPoint("LEFT", p.prof, "RIGHT", 4, 0)
+    tip(p.state, "List state", "Active: counted and warns you.\nQuiet: counted, never warns (no alerts, no red ring).\nOff: ignored completely.\nClick to change.")
+    p.shareBtn = UI.Button(p, "Share", 62, 22, function()
+        UI.ToggleShare()
+    end)
+    p.shareBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+    tip(p.shareBtn, "Share", "Send this list to party, raid, guild or a player.")
+
     p.add = UI.Edit(p, CW - 54 - 76 - 8, 22, "Item name or ID", 120)
-    p.add:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    p.add:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -28)
     local function add_typed()
         local id, err = ns.Resolve(p.add:GetText())
         if not id then
@@ -919,14 +941,14 @@ local function build_bag(p)
     p.pick = UI.Button(p, "From bags", 76, 22, function()
         UI.TogglePicker()
     end)
-    p.pick:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+    p.pick:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, -28)
     tip(p.pick, "From bags", "Pick items straight from what you carry.")
 
     p.hint = text(p, "GameFontDisableSmall", C.muted)
-    p.hint:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -28)
+    p.hint:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -56)
     p.hint:SetWidth(CW - 4)
 
-    local listH = CH - 44 - 28
+    local listH = CH - 72 - 28
     p.list = UI.List(p, CW, listH, 30, function(list, w)
         local r = CreateFrame("Frame", nil, list)
         r:SetSize(w, 28)
@@ -1011,23 +1033,22 @@ local function build_bag(p)
         r.minus:SetEnabled(it.need > 1)
         r.plus:SetEnabled(it.need < ns.MAX_NEED)
     end)
-    p.list:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -44)
+    p.list:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -72)
     drop_target(p.list)
 
     p.status = text(p, "GameFontHighlightSmall", C.muted)
     p.status:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 2, 5)
     p.status:SetWidth(CW - 100)
     p.check = UI.Button(p, "Check now", 86, 20, function()
-        ns.Recount("silent")
-        ns.Alert("manual")
+        ns.CheckNow()
     end)
     p.check:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
-    tip(p.check, "Check now", "Lists in chat what is missing from your bags.")
+    tip(p.check, "Check now", "Lists in chat what is missing from your bags (active and quiet lists).")
 
     -- the picker: every item in the bags, one click adds it
     local pk = CreateFrame("Frame", nil, p)
-    pk:SetSize(CW, CH - 30)
-    pk:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
+    pk:SetSize(CW, CH - 58)
+    pk:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -58)
     pk:SetFrameLevel(p:GetFrameLevel() + 20)
     pk:EnableMouse(true)
     local pbg = tex(pk, "BACKGROUND", C.bg, 1)
@@ -1041,7 +1062,7 @@ local function build_bag(p)
     end)
     pk.close:SetPoint("TOPRIGHT", pk, "TOPRIGHT", -6, -5)
     local COLS, SZ, GAP = 8, 34, 4
-    pk.list = UI.List(pk, CW - 12, CH - 30 - 36, SZ + GAP, function(list)
+    pk.list = UI.List(pk, CW - 12, CH - 58 - 36, SZ + GAP, function(list)
         local r = CreateFrame("Frame", nil, list)
         r:SetSize(COLS * (SZ + GAP), SZ)
         r.cells = {}
@@ -1112,7 +1133,283 @@ local function build_bag(p)
         ns.pickerOpen = false
     end)
     p.picker = pk
+    UI.BuildProfiles(p)
+    UI.BuildShare(p)
     hint(nil)
+end
+
+-- an overlay panel under the top row of the bag page
+local function overlay(p, title)
+    local f = CreateFrame("Frame", nil, p)
+    f:SetSize(CW, CH - 28)
+    f:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -28)
+    f:SetFrameLevel(p:GetFrameLevel() + 30)
+    f:EnableMouse(true)
+    local bg = tex(f, "BACKGROUND", C.bg, 1)
+    bg:SetAllPoints()
+    border(f, C.accent)
+    f.title = text(f, "GameFontNormal", C.accent)
+    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -8)
+    f.title:SetWidth(CW - 80)
+    f.title:SetText(title)
+    f.status = text(f, "GameFontHighlightSmall", C.muted)
+    f.status:SetWidth(CW - 16)
+    f.Say = function(self, msg, bad)
+        local c = bad and C.red or C.green
+        self.status:SetTextColor(c[1], c[2], c[3])
+        self.status:SetText(msg or "")
+        self.sayToken = (self.sayToken or 0) + 1
+        local t = self.sayToken
+        ns.After(5, function()
+            if self.sayToken == t then
+                self.status:SetText("")
+            end
+        end)
+    end
+    f:Hide()
+    return f
+end
+
+-- ---- lists (profiles)
+function UI.BuildProfiles(p)
+    local pp = overlay(p, "Your lists")
+    pp.done = UI.Button(pp, "Done", 54, 20, function()
+        UI.ToggleProfiles(false)
+    end)
+    pp.done:SetPoint("TOPRIGHT", pp, "TOPRIGHT", -6, -5)
+    pp.list = UI.List(pp, CW - 12, 9 * 28, 28, function(list, w)
+        local r = CreateFrame("Button", nil, list)
+        r:SetSize(w, 26)
+        r.sel = tex(r, "BACKGROUND", C.accent, 0.1)
+        r.sel:SetAllPoints()
+        local hl = tex(r, "HIGHLIGHT", C.accent, 0.07)
+        hl:SetAllPoints()
+        r.name = text(r, "GameFontHighlight", C.text)
+        r.name:SetPoint("LEFT", r, "LEFT", 6, 0)
+        r.name:SetPoint("RIGHT", r, "RIGHT", -150, 0)
+        r.n = text(r, "GameFontDisableSmall", C.muted, "RIGHT")
+        r.n:SetWidth(64)
+        r.n:SetPoint("RIGHT", r, "RIGHT", -78, 0)
+        r.state = UI.Button(r, "", 66, 20, function(b)
+            local idx = b:GetParent().index
+            if idx then
+                ns.CycleProfileState(idx)
+            end
+        end)
+        r.state:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+        r:SetScript("OnClick", function(self)
+            if self.index then
+                ns.SelectProfile(self.index)
+                pp.name:SetText(ns.Profile().name)
+            end
+        end)
+        return r
+    end, function(r, pf, i)
+        r.index = i
+        r.name:SetText(pf.name)
+        local cur = i == ns.char.current
+        r.sel:SetShown(cur)
+        local c = cur and C.accent or C.text
+        r.name:SetTextColor(c[1], c[2], c[3])
+        r.n:SetText(ns.N(#pf.items) .. (#pf.items == 1 and " item" or " items"))
+        local st = ns.ProfileState(pf)
+        r.state.label:SetText(STATE_LABEL[st])
+        local sc = STATE_COLOR[st]
+        r.state.label:SetTextColor(sc[1], sc[2], sc[3])
+    end)
+    pp.list:SetPoint("TOPLEFT", pp, "TOPLEFT", 6, -30)
+    pp.name = UI.Edit(pp, CW - 12 - 50 - 62 - 56 - 12, 22, "List name", ns.MAX_PROFILE_NAME)
+    pp.name:SetPoint("BOTTOMLEFT", pp, "BOTTOMLEFT", 6, 8)
+    pp.new = UI.Button(pp, "New", 50, 22, function()
+        local ok, err = ns.NewProfile(pp.name:GetText())
+        if ok then
+            pp:Say("Made the list \"" .. ns.Profile().name .. "\".")
+            pp.name:ClearFocus()
+        else
+            pp:Say(err, true)
+        end
+    end)
+    pp.new:SetPoint("LEFT", pp.name, "RIGHT", 4, 0)
+    pp.name:SetScript("OnEnterPressed", function()
+        pp.new:Click()
+    end)
+    pp.rename = UI.Button(pp, "Rename", 62, 22, function()
+        local ok, err = ns.RenameProfile(ns.char.current, pp.name:GetText())
+        if ok then
+            pp:Say("Renamed to \"" .. ns.Profile().name .. "\".")
+            pp.name:ClearFocus()
+        else
+            pp:Say(err, true)
+        end
+    end)
+    pp.rename:SetPoint("LEFT", pp.new, "RIGHT", 4, 0)
+    pp.del = UI.Button(pp, "Delete", 56, 22, function()
+        local pf = ns.Profile()
+        if #ns.char.profiles <= 1 then
+            pp:Say("This is your only list. Make another one first.", true)
+            return
+        end
+        if #pf.items > 0 and StaticPopupDialogs and StaticPopup_Show then
+            StaticPopup_Show("BAGNOTEBOOK_DELETE_LIST", pf.name, ns.N(#pf.items), ns.char.current)
+            return
+        end
+        local name = pf.name
+        local ok, err = ns.DeleteProfile(ns.char.current)
+        pp:Say(ok and ("Deleted \"" .. name .. "\".") or err, not ok)
+    end)
+    pp.del:SetPoint("LEFT", pp.rename, "RIGHT", 4, 0)
+    pp.status:SetPoint("BOTTOMLEFT", pp, "BOTTOMLEFT", 8, 36)
+    p.profPanel = pp
+end
+
+function UI.RefreshProfiles()
+    local p = pages.bag
+    if not p or not p.profPanel:IsShown() then
+        return
+    end
+    p.profPanel.list:SetData(ns.char.profiles)
+end
+
+local function close_overlays(except)
+    local p = pages.bag
+    if not p then
+        return
+    end
+    if except ~= "picker" then
+        UI.TogglePicker(false)
+    end
+    if except ~= "profiles" and p.profPanel:IsShown() then
+        p.profPanel.name:ClearFocus()
+        p.profPanel:Hide()
+    end
+    if except ~= "share" and p.sharePanel:IsShown() then
+        p.sharePanel.who:ClearFocus()
+        p.sharePanel:Hide()
+    end
+end
+UI.CloseOverlays = close_overlays
+
+function UI.ToggleProfiles(want)
+    local p = pages.bag
+    if not p then
+        return
+    end
+    local pp = p.profPanel
+    if want == nil then
+        want = not pp:IsShown()
+    end
+    if want then
+        close_overlays("profiles")
+        pp.name:SetText(ns.Profile().name)
+        pp.status:SetText("")
+        pp:Show()
+        UI.RefreshProfiles()
+    else
+        pp.name:ClearFocus()
+        pp:Hide()
+    end
+end
+
+-- ---- share
+function UI.BuildShare(p)
+    local sp = overlay(p, "Share")
+    sp.done = UI.Button(sp, "Done", 54, 20, function()
+        UI.ToggleShare(false)
+    end)
+    sp.done:SetPoint("TOPRIGHT", sp, "TOPRIGHT", -6, -5)
+    sp.info = text(sp, "GameFontDisableSmall", C.muted)
+    sp.info:SetPoint("TOPLEFT", sp, "TOPLEFT", 8, -30)
+    sp.info:SetWidth(CW - 16)
+    sp.info:SetWordWrap(true)
+    sp.info:SetText("Sends the list as item links anyone can click. Players with Bag Notebook can also import it.")
+    local function send(chat, target)
+        local ok, msg = ns.Share(ns.Profile(), chat, target)
+        sp:Say(msg, not ok)
+    end
+    sp.chats = {}
+    local x = 8
+    for _, c in ipairs({ { "PARTY", "Party" }, { "RAID", "Raid" }, { "GUILD", "Guild" } }) do
+        local b = UI.Button(sp, c[2], 70, 22, function()
+            send(c[1])
+        end)
+        b:SetPoint("TOPLEFT", sp, "TOPLEFT", x, -64)
+        b.chat = c[1]
+        sp.chats[#sp.chats + 1] = b
+        x = x + 76
+    end
+    sp.who = UI.Edit(sp, 140, 22, "Player name", 48)
+    sp.who:SetPoint("TOPLEFT", sp, "TOPLEFT", 8, -98)
+    sp.target = UI.Button(sp, "Target", 58, 22, function()
+        if UnitExists and UnitExists("target") and (not UnitIsPlayer or UnitIsPlayer("target")) then
+            local n, realm = UnitName("target")
+            if type(n) == "string" then
+                sp.who:SetText((type(realm) == "string" and realm ~= "") and (n .. "-" .. realm) or n)
+                sp.who:UpdatePlaceholder()
+                return
+            end
+        end
+        sp:Say("Target a player first.", true)
+    end)
+    sp.target:SetPoint("LEFT", sp.who, "RIGHT", 4, 0)
+    tip(sp.target, "Use my target", "Fills in the name of the player you have targeted.")
+    sp.whisper = UI.Button(sp, "Whisper", 70, 22, function()
+        send("WHISPER", sp.who:GetText())
+    end)
+    sp.whisper:SetPoint("LEFT", sp.target, "RIGHT", 4, 0)
+    sp.who:SetScript("OnEnterPressed", function()
+        sp.whisper:Click()
+    end)
+    local function opt(k)
+        return function()
+            return ns.db.opts[k]
+        end, function(v)
+            ns.db.opts[k] = v and true or false
+        end
+    end
+    local g1, s1 = opt("shareData")
+    sp.data = check(sp, CW - 16, "Also send it so their Bag Notebook can import it", "Without this they only get the chat links.", g1, s1, 0)
+    sp.data:SetPoint("TOPLEFT", sp, "TOPLEFT", 8, -134)
+    local g2, s2 = opt("acceptShares")
+    sp.accept = check(sp, CW - 16, "Ask me when someone shares a list with me", "Off: lists other players send you are ignored.", g2, s2, 0)
+    sp.accept:SetPoint("TOPLEFT", sp, "TOPLEFT", 8, -158)
+    sp.status:SetPoint("TOPLEFT", sp, "TOPLEFT", 8, -192)
+    sp.status:SetWordWrap(true)
+    p.sharePanel = sp
+end
+
+function UI.RefreshShare()
+    local p = pages.bag
+    if not p or not p.sharePanel:IsShown() then
+        return
+    end
+    local sp = p.sharePanel
+    local pf = ns.Profile()
+    sp.title:SetText("Share \"" .. pf.name .. "\"  (" .. ns.N(#pf.items) .. (#pf.items == 1 and " item)" or " items)"))
+    for _, b in ipairs(sp.chats) do
+        b:SetEnabled(ns.CanShareTo(b.chat))
+    end
+    sp.data:Update()
+    sp.accept:Update()
+end
+
+function UI.ToggleShare(want)
+    local p = pages.bag
+    if not p then
+        return
+    end
+    local sp = p.sharePanel
+    if want == nil then
+        want = not sp:IsShown()
+    end
+    if want then
+        close_overlays("share")
+        sp.status:SetText("")
+        sp:Show()
+        UI.RefreshShare()
+    else
+        sp.who:ClearFocus()
+        sp:Hide()
+    end
 end
 
 function UI.RefreshPicker()
@@ -1139,6 +1436,9 @@ function UI.TogglePicker(want)
     if want == nil then
         want = not p.picker:IsShown()
     end
+    if want then
+        close_overlays("picker")
+    end
     p.picker:SetShown(want and true or false)
     p.pick:SetEdge(want and C.accent or C.line)
     UI.RefreshPicker()
@@ -1149,18 +1449,36 @@ function UI.RefreshBag()
     if not p or not ns.char then
         return
     end
-    p.list:SetData(ns.char.items, "Your bag list is empty.\n\nDrag an item here, click From bags,\nor type its name above.")
-    local total, miss = #ns.char.items, #ns.missing
+    local pf = ns.Profile()
+    local items = pf.items
+    p.list:SetData(items, "This list is empty.\n\nDrag an item here, click From bags,\nor type its name above.")
+    p.prof.label:SetText("List: " .. pf.name .. ((#ns.char.profiles > 1) and ("  (" .. ns.N(ns.char.current) .. "/" .. ns.N(#ns.char.profiles) .. ")") or ""))
+    local st = ns.ProfileState(pf)
+    p.state.label:SetText(STATE_LABEL[st])
+    local sc = STATE_COLOR[st]
+    p.state.label:SetTextColor(sc[1], sc[2], sc[3])
+    p.state:SetEdge(st == "active" and C.green or C.line)
+    local total, miss = #items, 0
+    for _, it in ipairs(items) do
+        if (ns.counts[it.id] or 0) < it.need then
+            miss = miss + 1
+        end
+    end
+    local suffix = (st == "quiet" and "  (quiet: no alerts)") or (st == "off" and "  (list is off)") or ""
     if total == 0 then
-        p.status:SetText("")
+        p.status:SetText(st ~= "active" and ns.Trim(suffix) or "")
+        p.status:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
     elseif miss == 0 then
         p.status:SetTextColor(C.green[1], C.green[2], C.green[3])
-        p.status:SetText("All " .. ns.N(total) .. " packed")
+        p.status:SetText("All " .. ns.N(total) .. " packed" .. suffix)
     else
-        p.status:SetTextColor(C.red[1], C.red[2], C.red[3])
-        p.status:SetText(ns.N(miss) .. " of " .. ns.N(total) .. " missing")
+        local c = st == "active" and C.red or C.muted
+        p.status:SetTextColor(c[1], c[2], c[3])
+        p.status:SetText(ns.N(miss) .. " of " .. ns.N(total) .. " missing" .. suffix)
     end
     UI.RefreshPicker()
+    UI.RefreshProfiles()
+    UI.RefreshShare()
 end
 
 -- --------------------------------------------------------- settings page
@@ -1304,7 +1622,7 @@ show = function(v)
         finish_edit()
     end
     if v ~= "bag" then
-        UI.TogglePicker(false)
+        close_overlays()
     end
     view = v
     for key, p in pairs(pages) do
@@ -1428,7 +1746,7 @@ local function build_window()
                 finish_edit()
                 view = "notes"
             end
-            UI.TogglePicker(false)
+            close_overlays()
             pages.notes.search:ClearFocus()
             pages.bag.add:ClearFocus()
         end)
@@ -1482,15 +1800,18 @@ function UI.FillPeek()
     if not peek then
         return
     end
-    local items = ns.char and ns.char.items or {}
-    local m = ns.missing
+    local total = ns.char and ns.OnItemCount() or 0
+    local m = ns.missingOn
     local c
-    if #items == 0 then
+    if total == 0 then
         c = C.muted
-        peek.title:SetText("Your bag list is empty")
+        peek.title:SetText("Nothing to check: lists empty or off")
     elseif #m == 0 then
         c = C.green
-        peek.title:SetText("All " .. ns.N(#items) .. " packed")
+        peek.title:SetText("All " .. ns.N(total) .. " packed")
+    elseif #ns.missing == 0 then
+        c = C.accent
+        peek.title:SetText(ns.N(#m) .. " missing (quiet lists)")
     else
         c = C.red
         peek.title:SetText(ns.N(#m) .. (#m == 1 and " item missing" or " items missing"))
@@ -1847,6 +2168,42 @@ local function popups()
         hideOnEscape = true,
         preferredIndex = 3,
     }
+    StaticPopupDialogs["BAGNOTEBOOK_DELETE_LIST"] = {
+        text = "Delete the list \"%s\" and its %s items?",
+        button1 = YES or "Yes",
+        button2 = NO or "No",
+        OnAccept = function(self, data)
+            ns.Safe("delete list", function()
+                local idx = data or (self and self.data)
+                local pf = ns.char.profiles[idx]
+                local ok, err = ns.DeleteProfile(idx)
+                if pages.bag then
+                    pages.bag.profPanel:Say(ok and ("Deleted \"" .. (pf and pf.name or "") .. "\".") or err, not ok)
+                    if pages.bag.profPanel:IsShown() then
+                        pages.bag.profPanel.name:SetText(ns.Profile().name)
+                    end
+                end
+            end)
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
+    StaticPopupDialogs["BAGNOTEBOOK_IMPORT"] = {
+        text = "Bag Notebook: %s shared a list with you:\n%s\n\nAdd it to your lists?",
+        button1 = YES or "Yes",
+        button2 = NO or "No",
+        OnAccept = function(self, data)
+            ns.Safe("import", function()
+                ns.ImportShare(data or (self and self.data))
+            end)
+        end,
+        timeout = 60,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
 end
 
 ns.On("login", function()
@@ -1879,6 +2236,19 @@ ns.On("iteminfo", function()
         UI.RefreshBag()
     end
     refresh_badge()
+end)
+
+ns.On("profiles", function()
+    if win and win:IsShown() and view == "bag" then
+        UI.RefreshBag()
+    end
+    refresh_badge()
+end)
+
+ns.On("shareoffer", function(offer)
+    if StaticPopupDialogs and StaticPopup_Show and StaticPopupDialogs["BAGNOTEBOOK_IMPORT"] then
+        StaticPopup_Show("BAGNOTEBOOK_IMPORT", offer.sender, "\"" .. offer.name .. "\" (" .. ns.N(#offer.items) .. " items)", offer)
+    end
 end)
 
 ns.On("notes", function()
