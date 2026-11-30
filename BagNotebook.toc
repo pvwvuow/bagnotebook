@@ -6,6 +6,7 @@
 ## SavedVariables: BagNotebookDB
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## X-License: MIT
+## X-Curse-Project-ID: 1841884
 ## AddonCompartmentFunc: BagNotebook_OnCompartmentClick
 ## AddonCompartmentFuncOnEnter: BagNotebook_OnCompartmentEnter
 ## AddonCompartmentFuncOnLeave: BagNotebook_OnCompartmentLeave
