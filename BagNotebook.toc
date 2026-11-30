@@ -2,7 +2,7 @@
 ## Title: Bag Notebook
 ## Notes: Notes plus a packing list for your bags. Warns you when something you always carry is missing.
 ## Author: BagNotebook
-## Version: 1.3.1
+## Version: 1.4.0
 ## SavedVariables: BagNotebookDB
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## X-License: MIT
