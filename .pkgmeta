@@ -1,8 +1,13 @@
 package-as: BagNotebook
 
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
 ignore:
   - tests
   - docs
+  - ci
   - .editorconfig
   - .gitattributes
   - .gitignore
