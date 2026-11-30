@@ -1904,7 +1904,8 @@ function UI.PeekShown()
     return peek ~= nil and peek:IsShown()
 end
 
--- the round button (book icon in a minimap-style ring, red glow, badge);
+-- the round button (book icon in a minimap-style ring, badge); while
+-- something is missing only the ring itself turns red and pulses;
 -- used for the floating button and the minimap button
 local function ring_button(name, parent)
     local btn = CreateFrame("Button", name, parent)
@@ -1931,24 +1932,25 @@ local function ring_button(name, parent)
     ring:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
     ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     btn.ring = ring
-    -- red halo behind the ring while something is missing (round when the
-    -- client can mask a texture, otherwise only the ring changes colour)
-    local glow = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
-    glow:SetSize(34, 34)
-    glow:SetPoint("CENTER", btn, "TOPLEFT", 17, -15)
-    glow:SetColorTexture(1, 0.15, 0.15, 1)
-    btn.glowOK = glow.SetMask and pcall(glow.SetMask, glow, "Interface\\CharacterFrame\\TempPortraitAlphaMask") or false
-    glow:Hide()
-    btn.glow = glow
     local badge = CreateFrame("Frame", nil, btn)
     badge:SetSize(15, 15)
     badge:SetPoint("CENTER", btn, "TOPLEFT", 27, -4)
     badge:SetFrameLevel(btn:GetFrameLevel() + 3)
-    badge.dot = tex(badge, "BACKGROUND", { 0.85, 0.12, 0.12 }, 1)
+    -- a round red dot (a real round texture: masks on plain colour
+    -- textures are not round on every client)
+    badge.dot = badge:CreateTexture(nil, "BACKGROUND")
     badge.dot:SetAllPoints()
-    if badge.dot.SetMask then
-        pcall(badge.dot.SetMask, badge.dot, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    -- the portrait mask is a plain white circle: tinted, it is a clean round dot
+    local okTex = pcall(badge.dot.SetTexture, badge.dot, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    badge.dot:SetVertexColor(0.9, 0.1, 0.1, 1)
+    if not okTex then
+        badge.dot:SetColorTexture(0.85, 0.12, 0.12, 1)
     end
+    badge.ring = badge:CreateTexture(nil, "BORDER")
+    badge.ring:SetPoint("TOPLEFT", badge, "TOPLEFT", -1, 1)
+    badge.ring:SetPoint("BOTTOMRIGHT", badge, "BOTTOMRIGHT", 1, -1)
+    pcall(badge.ring.SetTexture, badge.ring, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    badge.ring:SetVertexColor(0.1, 0, 0, 0.8)
     badge.n = text(badge, "GameFontHighlightSmall", { 1, 1, 1 }, "CENTER")
     badge.n:SetPoint("CENTER", badge, "CENTER", 0, 0)
     badge:Hide()
@@ -2075,8 +2077,8 @@ local function build_minimap()
     mm.drag = drag
 end
 
--- animation runs only while needed: the alert pulse, or the slow glow while
--- something is missing
+-- animation runs only while needed: the alert pulse, or the slow red pulse
+-- of the ring while something is missing
 local function animate(self)
     local now = GetTime()
     local untilT = self.pulseUntil
@@ -2091,8 +2093,9 @@ local function animate(self)
         self.icon:SetAlpha(0.5 + 0.5 * s)
         self.badge:SetAlpha(0.55 + 0.45 * s)
     end
-    if self.warn and self.glowOK then
-        self.glow:SetAlpha(0.3 + 0.35 * (0.5 + 0.5 * math.sin(now * 3)))
+    if self.warn then
+        local k = 0.5 + 0.5 * math.sin(now * 3)
+        self.ring:SetVertexColor(1, 0.18 + 0.27 * k, 0.18 + 0.27 * k)
     end
     if not untilT and not self.warn then
         self:SetScript("OnUpdate", nil)
@@ -2139,7 +2142,6 @@ local function refresh_badge()
         else
             b.ring:SetVertexColor(1, 1, 1)
         end
-        b.glow:SetShown(warn and b.glowOK and true or false)
     end
     set_anim()
     if UI.PeekShown() then
