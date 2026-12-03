@@ -8,8 +8,11 @@ Everything it needs comes from BagNotebook.toc:
 A version that already has a GitHub release is never uploaded again. The tag and the
 GitHub release are made only after CurseForge took the file, so a failed run can simply
 be run again (Actions > release > Run workflow).
+The Persian font (Fonts/) is not kept in this repo: it belongs to WoWFA and is fetched here,
+from a pinned commit and checked, when the zip is built.
 Env: CF_API_KEY (secret), GH_TOKEN (github.token). --dry builds the zip and prints the plan.
 """
+import hashlib
 import json
 import os
 import re
@@ -20,13 +23,37 @@ import zipfile
 
 ADDON = "BagNotebook"
 API = "https://wow.curseforge.com/api"
-EXTRA = ["README.md", "CHANGELOG.md", "LICENSE"]
+EXTRA = ["README.md", "CHANGELOG.md", "LICENSE", "Fonts/WoWFAChat.ttf", "Fonts/WoWFAChat-OFL.txt"]
+FONT_URL = "https://raw.githubusercontent.com/pvwvuow/wowfa2/1f4e6cb7e8d8849e489dd133ddb7d266a68108a6/addon/WoWFA/Fonts/"
+# path in the zip, name in wowfa2, size, start of the sha256
+FONTS = [
+    ("Fonts/WoWFAChat.ttf", "WoWFAChat.ttf", 316832, "e76335661602"),
+    ("Fonts/WoWFAChat-OFL.txt", "WoWFAChat-OFL.txt", 4786, "1b1bd3ba4d8a"),
+]
 DRY = "--dry" in sys.argv
 
 
 def die(msg):
     print("::error::" + msg)
     sys.exit(1)
+
+
+def ensure_fonts():
+    for path, name, size, sha in FONTS:
+        if os.path.isfile(path):
+            continue
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            req = urllib.request.Request(FONT_URL + name, headers={"User-Agent": "bagnotebook-ci"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+        except Exception as e:
+            die("could not download %s: %s" % (name, e))
+        if len(data) != size or not hashlib.sha256(data).hexdigest().startswith(sha):
+            die("%s is not the file this release expects" % name)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        print("fetched %s (%d bytes)" % (path, size))
 
 
 def read_toc():
@@ -48,6 +75,7 @@ def iface_name(n):
 
 
 def build_zip(version, files):
+    ensure_fonts()
     os.makedirs("dist", exist_ok=True)
     path = "dist/%s-%s.zip" % (ADDON, version)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
