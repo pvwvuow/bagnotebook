@@ -13,3 +13,6 @@
 
 Core.lua
 UI.lua
+Shape.lua
+Lang_fa.lua
+Lang.lua
