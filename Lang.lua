@@ -31,6 +31,25 @@ local mlist = {}
 local probe
 local strip, refresh_strip
 
+-- calls a method that an older client may not have, never fails
+local function m(o, name, ...)
+    local f = o[name]
+    if type(f) == 'function' then
+        local ok, a, b, c = pcall(f, o, ...)
+        if ok then
+            return a, b, c
+        end
+    end
+    return nil
+end
+
+local function tab(v)
+    if type(v) == 'table' then
+        return v
+    end
+    return nil
+end
+
 -- ------------------------------------------------------------ translating
 local function time_fa(s)
     local out = {}
@@ -44,7 +63,7 @@ local function time_fa(s)
     if #out == 0 then
         return s
     end
-    return table.concat(out, ' \u0648 ')
+    return table.concat(out, ' و ')
 end
 
 local translate
@@ -123,7 +142,7 @@ local function width_of(size, logical)
     if not probe then
         probe = UIParent:CreateFontString(nil, 'ARTWORK')
         probe:SetAlpha(0)
-        probe:SetWordWrap(false)
+        m(probe, 'SetWordWrap', false)
     end
     probe:SetFont(FONT, size or 12, '')
     probe:SetText(shape1(logical))
@@ -175,7 +194,7 @@ local function render(rec)
     end
     local out
     if rec.wrap then
-        local w = tonumber(fs:GetWidth()) or 0
+        local w = tonumber(m(fs, 'GetWidth')) or 0
         if w > 30 then
             out = wrapped_shape(fa, w - 2, rec.size)
         end
@@ -184,18 +203,26 @@ local function render(rec)
 end
 
 local function adopt(fs, kind)
+    if type(fs) ~= 'table' then
+        return nil
+    end
     if reg[fs] ~= nil then
         return reg[fs] or nil
     end
-    local okF, font, size, flags = pcall(fs.GetFont, fs)
-    local okG, cur = pcall(fs.GetText, fs)
+    if type(fs.SetText) ~= 'function' then
+        return nil
+    end
     local rec = { fs = fs, kind = kind, set = fs.SetText }
-    rec.en = (okG and type(cur) == 'string') and cur or ''
-    if okF and font and size then
+    local cur = m(fs, 'GetText')
+    rec.en = type(cur) == 'string' and cur or ''
+    local font, size, flags = m(fs, 'GetFont')
+    if font and size then
         rec.font, rec.size, rec.flags = font, size, flags
     end
-    rec.just = fs:GetJustifyH()
-    rec.wrap = fs:GetWordWrap() and true or false
+    rec.just = m(fs, 'GetJustifyH') or 'LEFT'
+    rec.wrap = m(fs, 'GetWordWrap') and true or false
+    local np = tonumber(m(fs, 'GetNumPoints')) or 0
+    local w = tonumber(m(fs, 'GetWidth')) or 0
     reg[fs] = rec
     list[#list + 1] = rec
     fs.SetText = function(self, t)
@@ -203,17 +230,13 @@ local function adopt(fs, kind)
         render(rec)
     end
     if rec.size then
-        pcall(fs.SetFont, fs, FONT, rec.size, rec.flags or '')
+        m(fs, 'SetFont', FONT, rec.size, rec.flags or '')
     end
-    if kind == nil and rec.just == 'LEFT' then
-        local np = tonumber(fs:GetNumPoints()) or 0
-        local w = tonumber(fs:GetWidth()) or 0
-        if np >= 2 or w > 0 then
-            fs:SetJustifyH('RIGHT')
-        end
+    if kind == nil and rec.just == 'LEFT' and (np >= 2 or w > 0) then
+        m(fs, 'SetJustifyH', 'RIGHT')
     end
     if rec.wrap then
-        fs:SetWordWrap(false) -- the lines are broken here, in the right order
+        m(fs, 'SetWordWrap', false) -- the lines are broken here, in the right order
     end
     render(rec)
     return rec
@@ -222,14 +245,12 @@ end
 local function release(rec)
     local fs = rec.fs
     fs.SetText = nil
-    pcall(function()
-        if rec.font and rec.size then
-            fs:SetFont(rec.font, rec.size, rec.flags or '')
-        end
-        fs:SetJustifyH(rec.just or 'LEFT')
-        fs:SetWordWrap(rec.wrap)
-        fs:SetText(rec.en)
-    end)
+    if rec.font and rec.size then
+        m(fs, 'SetFont', rec.font, rec.size, rec.flags or '')
+    end
+    m(fs, 'SetJustifyH', rec.just or 'LEFT')
+    m(fs, 'SetWordWrap', rec.wrap)
+    m(fs, 'SetText', rec.en)
     reg[fs] = nil
 end
 
@@ -237,10 +258,10 @@ local function adopt_edit(eb)
     if edits[eb] ~= nil then
         return
     end
-    local okF, font, size, flags = pcall(eb.GetFont, eb)
-    if okF and font and size then
+    local font, size, flags = m(eb, 'GetFont')
+    if font and size then
         edits[eb] = { eb = eb, font = font, size = size, flags = flags }
-        pcall(eb.SetFont, eb, FONT, size, flags or '')
+        m(eb, 'SetFont', FONT, size, flags or '')
     else
         edits[eb] = false
     end
@@ -320,17 +341,17 @@ end
 local function mark()
     local _, _, pages = ns.UI.Frames()
     if type(pages) == 'table' then
-        local nl = pages.notes and pages.notes.list
-        for _, r in ipairs((nl and nl.rows) or {}) do
+        local nlist = pages.notes and pages.notes.list
+        for _, r in ipairs((nlist and nlist.rows) or {}) do
             adopt(r.title, 'raw')
             adopt(r.sub, 'raw')
         end
-        local bl = pages.bag and pages.bag.list
-        for _, r in ipairs((bl and bl.rows) or {}) do
+        local blist = pages.bag and pages.bag.list
+        for _, r in ipairs((blist and blist.rows) or {}) do
             adopt(r.name, 'item')
         end
-        local pl = pages.bag and pages.bag.profPanel and pages.bag.profPanel.list
-        for _, r in ipairs((pl and pl.rows) or {}) do
+        local plist = pages.bag and pages.bag.profPanel and pages.bag.profPanel.list
+        for _, r in ipairs((plist and plist.rows) or {}) do
             adopt(r.name, 'raw')
         end
     end
@@ -376,13 +397,11 @@ end
 local function tip_restore()
     for i = #tipRecs, 1, -1 do
         local r = tipRecs[i]
-        pcall(function()
-            if r.font and r.size then
-                r.fs:SetFont(r.font, r.size, r.flags or '')
-            end
-            r.fs:SetWordWrap(r.wrap)
-            r.fs:SetJustifyH(r.just or 'LEFT')
-        end)
+        if r.font and r.size then
+            m(r.fs, 'SetFont', r.font, r.size, r.flags or '')
+        end
+        m(r.fs, 'SetWordWrap', r.wrap)
+        m(r.fs, 'SetJustifyH', r.just or 'LEFT')
         tipRecs[i] = nil
     end
 end
@@ -405,18 +424,17 @@ local function tip_pass()
     local nm = GameTooltip:GetName() or 'GameTooltip'
     local changed = false
     for i = 1, n do
-        local fs = _G[nm .. 'TextLeft' .. i]
-        if fs and fs.GetText then
-            local okT, t = pcall(fs.GetText, fs)
-            local fa = okT and type(t) == 'string' and translate(t)
+        local fs = tab(_G[nm .. 'TextLeft' .. i])
+        if fs then
+            local t = m(fs, 'GetText')
+            local fa = type(t) == 'string' and translate(t)
             if fa then
-                local okF, font, size, flags = pcall(fs.GetFont, fs)
+                local font, size, flags = m(fs, 'GetFont')
                 size = tonumber(size) or 12
-                local rec = { fs = fs, font = okF and font or nil, size = size, flags = flags, just = fs:GetJustifyH(), wrap = fs:GetWordWrap() and true or false }
-                tipRecs[#tipRecs + 1] = rec
-                pcall(fs.SetFont, fs, FONT, size, flags or '')
-                fs:SetWordWrap(false)
-                fs:SetJustifyH('RIGHT')
+                tipRecs[#tipRecs + 1] = { fs = fs, font = font, size = size, flags = flags, just = m(fs, 'GetJustifyH'), wrap = m(fs, 'GetWordWrap') and true or false }
+                m(fs, 'SetFont', FONT, size, flags or '')
+                m(fs, 'SetWordWrap', false)
+                m(fs, 'SetJustifyH', 'RIGHT')
                 fs:SetText(wrapped_shape(fa, 250, size))
                 changed = true
             end
@@ -442,7 +460,7 @@ local function find_dialog(which)
         end
     end
     for i = 1, 4 do
-        local f = _G['StaticPopup' .. i]
+        local f = tab(_G['StaticPopup' .. i])
         if f and f.which == which and f:IsShown() then
             return f
         end
@@ -453,27 +471,28 @@ end
 local function pop_restore()
     for i = #popRecs, 1, -1 do
         local r = popRecs[i]
-        pcall(function()
-            if r.font and r.size then
-                r.fs:SetFont(r.font, r.size, r.flags or '')
-            end
-            r.fs:SetWordWrap(r.wrap)
-        end)
+        if r.font and r.size then
+            m(r.fs, 'SetFont', r.font, r.size, r.flags or '')
+        end
+        m(r.fs, 'SetWordWrap', r.wrap)
         popRecs[i] = nil
     end
 end
 
 local function pop_text(fs, width)
-    local t = fs and fs:GetText()
+    if not fs then
+        return
+    end
+    local t = m(fs, 'GetText')
     local fa = type(t) == 'string' and translate(t)
     if not fa then
         return
     end
-    local okF, font, size, flags = pcall(fs.GetFont, fs)
+    local font, size, flags = m(fs, 'GetFont')
     size = tonumber(size) or 14
-    popRecs[#popRecs + 1] = { fs = fs, font = okF and font or nil, size = size, flags = flags, wrap = fs:GetWordWrap() and true or false }
-    pcall(fs.SetFont, fs, FONT, size, flags or '')
-    fs:SetWordWrap(false)
+    popRecs[#popRecs + 1] = { fs = fs, font = font, size = size, flags = flags, wrap = m(fs, 'GetWordWrap') and true or false }
+    m(fs, 'SetFont', FONT, size, flags or '')
+    m(fs, 'SetWordWrap', false)
     fs:SetText(wrapped_shape(fa, width, size))
 end
 
@@ -484,11 +503,11 @@ local function popup_fix(which)
     end
     pop_restore()
     local nm = d.GetName and d:GetName()
-    pop_text(d.Text or d.text or (nm and _G[nm .. 'Text']), 280)
+    pop_text(tab(d.Text) or tab(d.text) or (nm and tab(_G[nm .. 'Text'])), 280)
     for i = 1, 2 do
-        local b = d['button' .. i] or d['Button' .. i] or (nm and _G[nm .. 'Button' .. i])
+        local b = tab(d['button' .. i]) or tab(d['Button' .. i]) or (nm and tab(_G[nm .. 'Button' .. i]))
         if b and b.GetFontString then
-            pop_text(b:GetFontString(), 100)
+            pop_text(tab(b:GetFontString()), 100)
         end
     end
     if not popHooked[d] and d.HookScript then
@@ -522,6 +541,8 @@ local function font_ok()
     return fontChecked
 end
 
+local EVENTS = { 'options', 'counts', 'items', 'notes', 'profiles', 'reminders', 'roster' }
+
 local function enable()
     if on then
         return
@@ -531,7 +552,7 @@ local function enable()
     for _, rec in ipairs(list) do
         render(rec)
     end
-    for _, name in ipairs({ 'options', 'counts', 'items', 'notes', 'profiles', 'reminders', 'roster' }) do
+    for _, name in ipairs(EVENTS) do
         ns.Fire(name)
     end
 end
@@ -547,7 +568,7 @@ local function disable()
     list = {}
     for _, e in pairs(edits) do
         if e then
-            pcall(e.eb.SetFont, e.eb, e.font, e.size, e.flags or '')
+            m(e.eb, 'SetFont', e.font, e.size, e.flags or '')
         end
     end
     edits = {}
@@ -557,7 +578,7 @@ local function disable()
     mlist, mirrors = {}, {}
     tip_restore()
     pop_restore()
-    for _, name in ipairs({ 'options', 'counts', 'items', 'notes', 'profiles', 'reminders', 'roster' }) do
+    for _, name in ipairs(EVENTS) do
         ns.Fire(name)
     end
 end
@@ -619,7 +640,7 @@ local function build_strip()
         ns.SetLang('en')
     end)
     strip.bEn:SetPoint('RIGHT', strip, 'RIGHT', -92, 0)
-    strip.bFa = UI.Button(strip, shape1('\u0641\u0627\u0631\u0633\u06cc'), 84, 20, function()
+    strip.bFa = UI.Button(strip, shape1('فارسی'), 84, 20, function()
         ns.SetLang('fa')
     end)
     strip.bFa:SetPoint('RIGHT', strip, 'RIGHT', -2, 0)
