@@ -632,6 +632,7 @@ ok(#M.center == 0, "item on a quiet list runs out: no alert")
 ns.UI.ToggleProfiles(true)
 ok(pp:IsShown(), "lists panel again")
 ns.SelectProfile(3)
+M.popups = {}
 pp.del:Click()
 ok(#M.popups == 1, "deleting a list with items asks first")
 M.AcceptPopup()
