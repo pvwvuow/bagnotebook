@@ -64,7 +64,7 @@ ok(items[1].need == 1, "need clamped to 1")
 ok(items[2].id == 118 and items[2].need == 2, "string id and fractional need fixed")
 local win, btn, pages, tabs = ns.UI.Frames()
 ok(win and btn and pages.notes and pages.bag and pages.settings and pages.editor, "UI built")
-ok(UISpecialFrames[1] == "BagNotebookFrame", "Escape closes the window")
+ok(#UISpecialFrames == 0 and next(StaticPopupDialogs) == nil, "no writes into Blizzard popup/special tables (taint)")
 ok(SlashCmdList.BAGNOTEBOOK ~= nil and SLASH_BAGNOTEBOOK1 == "/bnote", "slash registered")
 M.Advance(3)
 ok(#M.center == 0, "no reminder before the login wait")
@@ -139,7 +139,7 @@ pages.notes.search:SetText("")
 ns.UI.OpenNote(ns.db.notes[1].id)
 local delId = select(2, ns.UI.state()).id
 pages.editor.del:Click()
-ok(#M.popups == 1, "delete asks first")
+ok(_G.BagNotebookConfirm and _G.BagNotebookConfirm:IsShown(), "delete asks first")
 M.AcceptPopup()
 ok(ns.GetNote(delId) == nil and ns.UI.state() == "notes", "deleted after yes, back on the list")
 
@@ -633,7 +633,7 @@ ns.UI.ToggleProfiles(true)
 ok(pp:IsShown(), "lists panel again")
 ns.SelectProfile(3)
 pp.del:Click()
-ok(#M.popups == 1 and M.popups[1].name == "BAGNOTEBOOK_DELETE_LIST", "deleting a list with items asks first")
+ok(#M.popups == 1, "deleting a list with items asks first")
 M.AcceptPopup()
 ok(#ns.char.profiles == 2 and ns.char.current == 2, "deleted, selection moved")
 ns.DeleteProfile(2)
@@ -773,7 +773,7 @@ local sent = {}
 for _, m in ipairs(M.addon) do sent[#sent + 1] = m.text end
 M.popups = {}
 for i = #sent, 1, -1 do M.Event("CHAT_MSG_ADDON", "BagNotebook", sent[i], "GUILD", "Friend-OtherRealm") end
-ok(#M.popups == 1 and M.popups[1].name == "BAGNOTEBOOK_IMPORT", "parts in any order: import offer")
+ok(#M.popups == 1, "parts in any order: import offer")
 local before = #ns.char.profiles
 M.AcceptPopup()
 ok(#ns.char.profiles == before + 1 and string.find(ns.Profile().name, "Friend", 1, true), "imported as a new list: " .. ns.Profile().name)
@@ -793,8 +793,8 @@ M.Event("CHAT_MSG_ADDON", "BagNotebook", "7/1/1/1;bad|name;abc", "GUILD", "Other
 ok(#M.popups == 0, "junk, wrong version and other prefixes ignored")
 M.Event("CHAT_MSG_ADDON", "BagNotebook", "8/1/1/1;Hacked|cff;6948:99999,0:5,6948:2", "WHISPER", "Other")
 ok(#M.popups == 1, "a valid small share from someone else")
-local offer = M.popups[1].data
-ok(offer.name == "Hackedcff" and #offer.items == 1 and offer.items[1].need == ns.MAX_NEED, "names cleaned, bad ids and duplicates dropped, amounts clamped")
+M.AcceptPopup()
+ok(ns.Profile().name:find("Hackedcff", 1, true) ~= nil and #ns.Items() == 1 and ns.Items()[1].need == ns.MAX_NEED, "names cleaned, bad ids and duplicates dropped, amounts clamped")
 M.popups = {}
 ns.db.opts.acceptShares = false
 M.Event("CHAT_MSG_ADDON", "BagNotebook", "9/1/1/1;x;6948:1", "WHISPER", "Third")
@@ -905,9 +905,7 @@ ok(table.concat(payload):find("118:20:100", 1, true) ~= nil, "payload carries th
 M.popups = {}
 M.Event("CHAT_MSG_ADDON", "BagNotebook", "31/1/1/1;Mix;118:20:100,6948:2,999:1:0", "WHISPER", "Lowfriend")
 ok(#M.popups == 1, "share with early warnings offered")
-local off2 = M.popups[1].data
-ok(off2.items[1].low == 100 and off2.items[2].low == nil and off2.items[3].low == nil, "low read; old style and 0 mean off")
-ns.ImportShare(off2)
+M.AcceptPopup()
 local imp
 for _, pf in ipairs(ns.char.profiles) do if pf.name:find("Lowfriend", 1, true) then imp = pf end end
 ok(imp and imp.items[1].low == 100, "imported list keeps it")

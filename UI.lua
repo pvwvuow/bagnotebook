@@ -149,9 +149,6 @@ function UI.Edit(parent, w, h, placeholder, maxLetters)
         e.ph:SetShown(e:GetText() == "" and not e:HasFocus())
     end
     e.UpdatePlaceholder = ph
-    e:SetScript("OnEscapePressed", function(self)
-        self:ClearFocus()
-    end)
     e:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
     end)
@@ -559,13 +556,16 @@ local function build_editor(p)
             show("notes")
             return
         end
-        if StaticPopupDialogs and StaticPopup_Show then
-            StaticPopup_Show("BAGNOTEBOOK_DELETE_NOTE", ns.Cut(ns.NoteTitle(editing), 60), nil, editing.id)
-        else
-            ns.DeleteNote(editing.id)
-            editing = nil
-            show("notes")
-        end
+        local id = editing.id
+        UI.Confirm('Delete the note "' .. ns.Cut(ns.NoteTitle(editing), 60) .. '"?\nThis can not be undone.', function()
+            ns.DeleteNote(id)
+            if editing and editing.id == id then
+                editing = nil
+                show("notes")
+            elseif view == "notes" then
+                UI.RefreshNotes()
+            end
+        end)
     end)
     p.del:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
     p.rem = UI.Button(p, "Remind", 56, 22, function()
@@ -655,9 +655,6 @@ local function build_editor(p)
         p.count:SetText(ns.N(self:GetNumLetters()) .. " / " .. ns.N(ns.MAX_BODY))
         sf:UpdateScrollChildRect()
         bar()
-    end)
-    eb:SetScript("OnEscapePressed", function(self)
-        self:ClearFocus()
     end)
     eb:SetScript("OnTabPressed", function(self)
         self:Insert("    ")
@@ -1273,8 +1270,22 @@ function UI.BuildProfiles(p)
             pp:Say("This is your only list. Make another one first.", true)
             return
         end
-        if #pf.items > 0 and StaticPopupDialogs and StaticPopup_Show then
-            StaticPopup_Show("BAGNOTEBOOK_DELETE_LIST", pf.name, ns.N(#pf.items), pf)
+        if #pf.items > 0 then
+            UI.Confirm('Delete the list "' .. pf.name .. '" and its ' .. ns.N(#pf.items) .. ' items?', function()
+                local idx
+                for i, q in ipairs(ns.char.profiles) do
+                    if q == pf then
+                        idx = i
+                    end
+                end
+                local ok, err = ns.DeleteProfile(idx)
+                if pages.bag then
+                    pages.bag.profPanel:Say(ok and ('Deleted "' .. (pf and pf.name or "") .. '".') or err, not ok)
+                    if pages.bag.profPanel:IsShown() then
+                        pages.bag.profPanel.name:SetText(ns.Profile().name)
+                    end
+                end
+            end)
             return
         end
         local name = pf.name
@@ -1959,9 +1970,10 @@ local function build_window()
             pages.bag.add:ClearFocus()
         end)
     end)
-    if UISpecialFrames then
-        table.insert(UISpecialFrames, "BagNotebookFrame")
-    end
+    -- NOTE: never register in UISpecialFrames / StaticPopupDialogs. On the
+    -- Forever client Blizzard reads those tables in its secure Escape /
+    -- popup dispatch; addon-written entries taint that path and protected
+    -- action-bar calls then fail with ADDON_ACTION_BLOCKED blamed on us.
     apply_pos(win, "window", 0, 40)
 end
 
@@ -2465,14 +2477,8 @@ local function on_insert_link(link)
             consumed = true
         end
     end
-    -- shift-click on a stack also opens the split box: not wanted here
-    if consumed then
-        ns.After(0, function()
-            if StackSplitFrame and StackSplitFrame.IsShown and StackSplitFrame:IsShown() then
-                pcall(StackSplitFrame.Hide, StackSplitFrame)
-            end
-        end)
-    end
+    -- Do not hide StackSplitFrame ourselves: touching a Blizzard frame from
+    -- insecure code taints it. The split box is the player's to close.
 end
 
 local function hook_links()
@@ -2488,79 +2494,53 @@ local function hook_links()
     end
 end
 
-local function popups()
-    if type(StaticPopupDialogs) ~= "table" then
-        return
+-- Own confirm dialog. Never write into StaticPopupDialogs: on the Forever
+-- client that taints Blizzard's secure popup/Escape dispatch and protected
+-- action-bar calls then get blocked and blamed on this addon.
+local confirmFrame, confirmAccept
+function UI.Confirm(message, onAccept)
+    if not confirmFrame then
+        local f = CreateFrame("Frame", "BagNotebookConfirm", UIParent)
+        f:SetSize(320, 120)
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+        f:SetFrameStrata("DIALOG")
+        f:SetToplevel(true)
+        f:SetClampedToScreen(true)
+        f:EnableMouse(true)
+        local bg = tex(f, "BACKGROUND", C.bg, 0.98)
+        bg:SetAllPoints()
+        border(f, C.accent)
+        f.msg = text(f, "GameFontHighlight", C.text, "CENTER")
+        f.msg:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -14)
+        f.msg:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -14)
+        f.msg:SetHeight(58)
+        f.yes = UI.Button(f, YES or "Yes", 84, 24, function()
+            local fn = confirmAccept
+            confirmAccept = nil
+            f:Hide()
+            if fn then
+                fn()
+            end
+        end)
+        f.yes:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 54, 12)
+        f.no = UI.Button(f, NO or "No", 84, 24, function()
+            confirmAccept = nil
+            f:Hide()
+        end)
+        f.no:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -54, 12)
+        f:Hide()
+        confirmFrame = f
     end
-    StaticPopupDialogs["BAGNOTEBOOK_DELETE_NOTE"] = {
-        text = "Delete the note \"%s\"?\nThis can not be undone.",
-        button1 = YES or "Yes",
-        button2 = NO or "No",
-        OnAccept = function(self, data)
-            ns.Safe("delete", function()
-                local id = data or (self and self.data)
-                ns.DeleteNote(id)
-                if editing and editing.id == id then
-                    editing = nil
-                    show("notes")
-                elseif view == "notes" then
-                    UI.RefreshNotes()
-                end
-            end)
-        end,
-        timeout = 0,
-        whileDead = true,
-        hideOnEscape = true,
-        preferredIndex = 3,
-    }
-    StaticPopupDialogs["BAGNOTEBOOK_DELETE_LIST"] = {
-        text = "Delete the list \"%s\" and its %s items?",
-        button1 = YES or "Yes",
-        button2 = NO or "No",
-        OnAccept = function(self, data)
-            ns.Safe("delete list", function()
-                local pf = data or (self and self.data)
-                local idx
-                for i, q in ipairs(ns.char.profiles) do
-                    if q == pf then
-                        idx = i
-                    end
-                end
-                local ok, err = ns.DeleteProfile(idx)
-                if pages.bag then
-                    pages.bag.profPanel:Say(ok and ("Deleted \"" .. (pf and pf.name or "") .. "\".") or err, not ok)
-                    if pages.bag.profPanel:IsShown() then
-                        pages.bag.profPanel.name:SetText(ns.Profile().name)
-                    end
-                end
-            end)
-        end,
-        timeout = 0,
-        whileDead = true,
-        hideOnEscape = true,
-        preferredIndex = 3,
-    }
-    StaticPopupDialogs["BAGNOTEBOOK_IMPORT"] = {
-        text = "Bag Notebook: %s shared a list with you:\n%s\n\nAdd it to your lists?",
-        button1 = YES or "Yes",
-        button2 = NO or "No",
-        OnAccept = function(self, data)
-            ns.Safe("import", function()
-                ns.ImportShare(data or (self and self.data))
-            end)
-        end,
-        timeout = 60,
-        whileDead = true,
-        hideOnEscape = true,
-        preferredIndex = 3,
-    }
+    confirmAccept = onAccept
+    confirmFrame.msg:SetText(message)
+    confirmFrame:Show()
+    confirmFrame:Raise()
 end
 
 ns.On("login", function()
     build_window()
     build_button()
     build_minimap()
-    popups()
     ns.Safe("hooks", hook_links)
     apply_button()
     refresh_badge()
@@ -2602,9 +2582,9 @@ ns.On("roster", function()
 end)
 
 ns.On("shareoffer", function(offer)
-    if StaticPopupDialogs and StaticPopup_Show and StaticPopupDialogs["BAGNOTEBOOK_IMPORT"] then
-        StaticPopup_Show("BAGNOTEBOOK_IMPORT", offer.sender, "\"" .. offer.name .. "\" (" .. ns.N(#offer.items) .. " items)", offer)
-    end
+    UI.Confirm("Bag Notebook: " .. offer.sender .. " shared a list with you:\n\"" .. offer.name .. "\" (" .. ns.N(#offer.items) .. " items)\n\nAdd it to your lists?", function()
+        ns.ImportShare(offer)
+    end)
 end)
 
 ns.On("notes", function()

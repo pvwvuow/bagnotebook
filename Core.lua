@@ -1272,16 +1272,28 @@ function ns.LowAlert(list)
     end
 end
 
+-- Own centre message: writing into RaidWarningFrame / UIErrorsFrame from
+-- insecure code can taint Blizzard's secure paths on the Forever client.
+local centerFrame
 function ns.CenterMessage(text)
-    if type(RaidNotice_AddMessage) == "function" and RaidWarningFrame then
-        local info = (ChatTypeInfo and ChatTypeInfo["RAID_WARNING"]) or { r = 1, g = 0.3, b = 0.1 }
-        if pcall(RaidNotice_AddMessage, RaidWarningFrame, text, info) then
-            return
+    if not centerFrame then
+        centerFrame = CreateFrame("Frame", "BagNotebookCenter", UIParent)
+        centerFrame:SetSize(600, 40)
+        centerFrame:SetPoint("TOP", UIParent, "TOP", 0, -160)
+        centerFrame:SetFrameStrata("HIGH")
+        centerFrame.msg = centerFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        centerFrame.msg:SetAllPoints()
+        centerFrame.msg:SetJustifyH("CENTER")
+        centerFrame.msg:SetTextColor(1, 0.35, 0.35)
+        centerFrame:Hide()
+    end
+    centerFrame.msg:SetText(text)
+    centerFrame:Show()
+    ns.After(4, function()
+        if centerFrame then
+            centerFrame:Hide()
         end
-    end
-    if UIErrorsFrame and UIErrorsFrame.AddMessage then
-        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.35, 0.35, 1)
-    end
+    end)
 end
 
 local function play_sound()
@@ -1943,7 +1955,8 @@ end
 
 SLASH_BAGNOTEBOOK1 = "/bnote"
 SLASH_BAGNOTEBOOK2 = "/bagnotebook"
-SlashCmdList = SlashCmdList or {}
+-- Never rebind SlashCmdList itself (taints the secure slash dispatch);
+-- only add our own key.
 SlashCmdList["BAGNOTEBOOK"] = function(msg)
     ns.Safe("slash", ns.Slash, msg)
 end

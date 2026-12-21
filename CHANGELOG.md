@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+- Fix: Blizzard could block action-bar / protected actions and blame Bag
+  Notebook (ADDON_ACTION_BLOCKED) after clicking around. The addon no longer
+  writes into Blizzard's StaticPopupDialogs or UISpecialFrames tables, no
+  longer rebinds SlashCmdList, and no longer touches StackSplitFrame,
+  RaidWarningFrame or UIErrorsFrame: confirmations and centre messages now
+  use the addon's own frames. On the Forever client those Blizzard tables are
+  read in the secure Escape/popup dispatch, so addon-written entries tainted
+  that path. Reload the UI after updating.
+
 ## 1.4.0
 - Early warning (orange) per item: click the count in the Bag list (or right-click
   the row) and set an amount. At that many or fewer the row is orange and an orange

@@ -80,6 +80,9 @@ function Obj:Fire(k, ...)
     end
 end
 function Obj:Show()
+    if self.name == "BagNotebookConfirm" and not self.shown then
+        table.insert(M.popups, { name = "CONFIRM", msg = self.msg and self.msg.text })
+    end
     local was = self:IsVisible()
     self.shown = true
     if not was and self:IsVisible() then
@@ -136,6 +139,9 @@ function Obj:SetText(t)
         t = string.sub(t, 1, self.maxLetters)
     end
     self.text = t
+    if self.parent and self.parent.name == "BagNotebookCenter" and t ~= "" then
+        table.insert(M.center, t)
+    end
     if self.kind == "EditBox" then
         self:Fire("OnTextChanged", false)
     end
@@ -239,12 +245,12 @@ StackSplitFrame.shown = false
 UISpecialFrames = {}
 StaticPopupDialogs = {}
 M.popups = {}
-function StaticPopup_Show(name, a1, a2, data)
-    table.insert(M.popups, { name = name, a1 = a1, data = data })
-end
+-- the addon must never write into Blizzard's popup/special-frame tables
+-- (taint on the Forever client); its own confirm frame is used instead
 function M.AcceptPopup()
-    local p = table.remove(M.popups)
-    StaticPopupDialogs[p.name].OnAccept({ data = p.data }, p.data)
+    local f = _G.BagNotebookConfirm
+    assert(f and f:IsShown(), "confirm frame shown")
+    f.yes:Click()
 end
 YES, NO = "Yes", "No"
 ITEM_QUALITY_COLORS = { [0] = { r = 0.6, g = 0.6, b = 0.6 }, [1] = { r = 1, g = 1, b = 1 }, [2] = { r = 0.1, g = 1, b = 0.1 }, [3] = { r = 0, g = 0.44, b = 0.87 }, [4] = { r = 0.64, g = 0.21, b = 0.93 } }
